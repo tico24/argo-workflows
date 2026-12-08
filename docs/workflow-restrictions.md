@@ -44,7 +44,7 @@ Overriding a parameter with a plain `value` is still allowed.
 
 !!! Warning "Parameters are substituted as raw text"
     Submitters can still set `arguments` under `Strict` and `Secure`.
-    A parameter that a WorkflowTemplate interpolates into `podSpecPatch`, `script.source` or `resource.manifest` is substituted as raw text, so its value can change the pod, the script or the resource that the template creates.
+    A parameter that a WorkflowTemplate interpolates into `podSpecPatch`, `serviceAccountName`, `script.source` or `resource.manifest` is substituted as raw text, so its value can change the pod, its service account, the script or the resource that the template creates.
     As the template author, treat such parameters as untrusted input, or don't interpolate them into those fields.
 
 ### Extending the Allow-List
