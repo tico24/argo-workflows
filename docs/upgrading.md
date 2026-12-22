@@ -346,6 +346,9 @@ If that lookup fails, the node's message now gives only the status the registry 
 When the failing response came from another host, such as the registry's token service or a host it redirected to, or no response came back, the message is `could not read the image's command from the registry`.
 That message also covers a registry that answered but gave no usable command, such as an image with no manifest for the platform.
 In v4.1.8, v4.0.17 and earlier, the message held the whole error from the registry client, including any response body.
+Expressions on `lastRetry.message` that match that text, such as `MANIFEST_UNKNOWN` or `TOOMANYREQUESTS`, no longer match.
+A `TRANSIENT_ERROR_PATTERN` that spans the `failed to look-up entrypoint/cmd` prefix and the registry's text no longer matches either.
+Check any retry expression or pattern that depends on the registry's text.
 The controller logs the full error as a warning, so look there to debug a failed lookup, such as one caused by a wrong image pull secret.
 
 ## Upgrading to v4.1.2
