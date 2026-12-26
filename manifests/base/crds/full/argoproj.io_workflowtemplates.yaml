@@ -1514,6 +1514,37 @@ spec:
                                       type: object
                                       x-kubernetes-map-type: atomic
                                   type: object
+                                bearer:
+                                  description: BearerAuth holds the bearer token for
+                                    HTTP authentication
+                                  properties:
+                                    tokenSecret:
+                                      description: SecretKeySelector selects a key
+                                        of a Secret.
+                                      properties:
+                                        key:
+                                          description: key is the key of the secret
+                                            to select from.  Must be a valid secret
+                                            key.
+                                          type: string
+                                        name:
+                                          default: ""
+                                          description: |-
+                                            name of the referent.
+                                            This field is effectively required, but due to backwards compatibility is
+                                            allowed to be empty. Instances of this type with an empty value here are
+                                            almost certainly wrong.
+                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                          type: string
+                                        optional:
+                                          description: optional specifies whether
+                                            the Secret or its key must be defined
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                  type: object
                                 clientCert:
                                   description: ClientCertAuth holds necessary information
                                     for client authentication via certificates
@@ -4668,6 +4699,37 @@ spec:
                                             type: object
                                             x-kubernetes-map-type: atomic
                                         type: object
+                                      bearer:
+                                        description: BearerAuth holds the bearer token
+                                          for HTTP authentication
+                                        properties:
+                                          tokenSecret:
+                                            description: SecretKeySelector selects
+                                              a key of a Secret.
+                                            properties:
+                                              key:
+                                                description: key is the key of the
+                                                  secret to select from.  Must be
+                                                  a valid secret key.
+                                                type: string
+                                              name:
+                                                default: ""
+                                                description: |-
+                                                  name of the referent.
+                                                  This field is effectively required, but due to backwards compatibility is
+                                                  allowed to be empty. Instances of this type with an empty value here are
+                                                  almost certainly wrong.
+                                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                type: string
+                                              optional:
+                                                description: optional specifies whether
+                                                  the Secret or its key must be defined
+                                                type: boolean
+                                            required:
+                                            - key
+                                            type: object
+                                            x-kubernetes-map-type: atomic
+                                        type: object
                                       clientCert:
                                         description: ClientCertAuth holds necessary
                                           information for client authentication via
@@ -7061,6 +7123,22 @@ spec:
                                     type: object
                                     x-kubernetes-map-type: atomic
                                 type: object
+                              bearer:
+                                properties:
+                                  tokenSecret:
+                                    properties:
+                                      key:
+                                        type: string
+                                      name:
+                                        default: ""
+                                        type: string
+                                      optional:
+                                        type: boolean
+                                    required:
+                                    - key
+                                    type: object
+                                    x-kubernetes-map-type: atomic
+                                type: object
                               clientCert:
                                 properties:
                                   clientCertSecret:
@@ -9254,6 +9332,22 @@ spec:
                                                     type: object
                                                     x-kubernetes-map-type: atomic
                                                 type: object
+                                              bearer:
+                                                properties:
+                                                  tokenSecret:
+                                                    properties:
+                                                      key:
+                                                        type: string
+                                                      name:
+                                                        default: ""
+                                                        type: string
+                                                      optional:
+                                                        type: boolean
+                                                    required:
+                                                    - key
+                                                    type: object
+                                                    x-kubernetes-map-type: atomic
+                                                type: object
                                               clientCert:
                                                 properties:
                                                   clientCertSecret:
@@ -9922,6 +10016,22 @@ spec:
                                                           type: object
                                                           x-kubernetes-map-type: atomic
                                                         usernameSecret:
+                                                          properties:
+                                                            key:
+                                                              type: string
+                                                            name:
+                                                              default: ""
+                                                              type: string
+                                                            optional:
+                                                              type: boolean
+                                                          required:
+                                                          - key
+                                                          type: object
+                                                          x-kubernetes-map-type: atomic
+                                                      type: object
+                                                    bearer:
+                                                      properties:
+                                                        tokenSecret:
                                                           properties:
                                                             key:
                                                               type: string
@@ -10671,6 +10781,22 @@ spec:
                                             type: object
                                             x-kubernetes-map-type: atomic
                                           usernameSecret:
+                                            properties:
+                                              key:
+                                                type: string
+                                              name:
+                                                default: ""
+                                                type: string
+                                              optional:
+                                                type: boolean
+                                            required:
+                                            - key
+                                            type: object
+                                            x-kubernetes-map-type: atomic
+                                        type: object
+                                      bearer:
+                                        properties:
+                                          tokenSecret:
                                             properties:
                                               key:
                                                 type: string
@@ -12153,6 +12279,22 @@ spec:
                                           type: object
                                           x-kubernetes-map-type: atomic
                                       type: object
+                                    bearer:
+                                      properties:
+                                        tokenSecret:
+                                          properties:
+                                            key:
+                                              type: string
+                                            name:
+                                              default: ""
+                                              type: string
+                                            optional:
+                                              type: boolean
+                                          required:
+                                          - key
+                                          type: object
+                                          x-kubernetes-map-type: atomic
+                                      type: object
                                     clientCert:
                                       properties:
                                         clientCertSecret:
@@ -12938,6 +13080,22 @@ spec:
                                           type: object
                                           x-kubernetes-map-type: atomic
                                       type: object
+                                    bearer:
+                                      properties:
+                                        tokenSecret:
+                                          properties:
+                                            key:
+                                              type: string
+                                            name:
+                                              default: ""
+                                              type: string
+                                            optional:
+                                              type: boolean
+                                          required:
+                                          - key
+                                          type: object
+                                          x-kubernetes-map-type: atomic
+                                      type: object
                                     clientCert:
                                       properties:
                                         clientCertSecret:
@@ -13672,6 +13830,22 @@ spec:
                                             type: object
                                             x-kubernetes-map-type: atomic
                                           usernameSecret:
+                                            properties:
+                                              key:
+                                                type: string
+                                              name:
+                                                default: ""
+                                                type: string
+                                              optional:
+                                                type: boolean
+                                            required:
+                                            - key
+                                            type: object
+                                            x-kubernetes-map-type: atomic
+                                        type: object
+                                      bearer:
+                                        properties:
+                                          tokenSecret:
                                             properties:
                                               key:
                                                 type: string
@@ -16018,6 +16192,22 @@ spec:
                                                   type: object
                                                   x-kubernetes-map-type: atomic
                                               type: object
+                                            bearer:
+                                              properties:
+                                                tokenSecret:
+                                                  properties:
+                                                    key:
+                                                      type: string
+                                                    name:
+                                                      default: ""
+                                                      type: string
+                                                    optional:
+                                                      type: boolean
+                                                  required:
+                                                  - key
+                                                  type: object
+                                                  x-kubernetes-map-type: atomic
+                                              type: object
                                             clientCert:
                                               properties:
                                                 clientCertSecret:
@@ -16680,6 +16870,22 @@ spec:
                                                         type: object
                                                         x-kubernetes-map-type: atomic
                                                       usernameSecret:
+                                                        properties:
+                                                          key:
+                                                            type: string
+                                                          name:
+                                                            default: ""
+                                                            type: string
+                                                          optional:
+                                                            type: boolean
+                                                        required:
+                                                        - key
+                                                        type: object
+                                                        x-kubernetes-map-type: atomic
+                                                    type: object
+                                                  bearer:
+                                                    properties:
+                                                      tokenSecret:
                                                         properties:
                                                           key:
                                                             type: string
@@ -19458,6 +19664,37 @@ spec:
                                     usernameSecret:
                                       description: UsernameSecret is the secret selector
                                         to the repository username
+                                      properties:
+                                        key:
+                                          description: key is the key of the secret
+                                            to select from.  Must be a valid secret
+                                            key.
+                                          type: string
+                                        name:
+                                          default: ""
+                                          description: |-
+                                            name of the referent.
+                                            This field is effectively required, but due to backwards compatibility is
+                                            allowed to be empty. Instances of this type with an empty value here are
+                                            almost certainly wrong.
+                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                          type: string
+                                        optional:
+                                          description: optional specifies whether
+                                            the Secret or its key must be defined
+                                          type: boolean
+                                      required:
+                                      - key
+                                      type: object
+                                      x-kubernetes-map-type: atomic
+                                  type: object
+                                bearer:
+                                  description: BearerAuth holds the bearer token for
+                                    HTTP authentication
+                                  properties:
+                                    tokenSecret:
+                                      description: SecretKeySelector selects a key
+                                        of a Secret.
                                       properties:
                                         key:
                                           description: key is the key of the secret
@@ -24174,6 +24411,39 @@ spec:
                                                       type: object
                                                       x-kubernetes-map-type: atomic
                                                   type: object
+                                                bearer:
+                                                  description: BearerAuth holds the
+                                                    bearer token for HTTP authentication
+                                                  properties:
+                                                    tokenSecret:
+                                                      description: SecretKeySelector
+                                                        selects a key of a Secret.
+                                                      properties:
+                                                        key:
+                                                          description: key is the
+                                                            key of the secret to select
+                                                            from.  Must be a valid
+                                                            secret key.
+                                                          type: string
+                                                        name:
+                                                          default: ""
+                                                          description: |-
+                                                            name of the referent.
+                                                            This field is effectively required, but due to backwards compatibility is
+                                                            allowed to be empty. Instances of this type with an empty value here are
+                                                            almost certainly wrong.
+                                                            More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                          type: string
+                                                        optional:
+                                                          description: optional specifies
+                                                            whether the Secret or
+                                                            its key must be defined
+                                                          type: boolean
+                                                      required:
+                                                      - key
+                                                      type: object
+                                                      x-kubernetes-map-type: atomic
+                                                  type: object
                                                 clientCert:
                                                   description: ClientCertAuth holds
                                                     necessary information for client
@@ -25557,6 +25827,42 @@ spec:
                                                             description: UsernameSecret
                                                               is the secret selector
                                                               to the repository username
+                                                            properties:
+                                                              key:
+                                                                description: key is
+                                                                  the key of the secret
+                                                                  to select from.  Must
+                                                                  be a valid secret
+                                                                  key.
+                                                                type: string
+                                                              name:
+                                                                default: ""
+                                                                description: |-
+                                                                  name of the referent.
+                                                                  This field is effectively required, but due to backwards compatibility is
+                                                                  allowed to be empty. Instances of this type with an empty value here are
+                                                                  almost certainly wrong.
+                                                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                                type: string
+                                                              optional:
+                                                                description: optional
+                                                                  specifies whether
+                                                                  the Secret or its
+                                                                  key must be defined
+                                                                type: boolean
+                                                            required:
+                                                            - key
+                                                            type: object
+                                                            x-kubernetes-map-type: atomic
+                                                        type: object
+                                                      bearer:
+                                                        description: BearerAuth holds
+                                                          the bearer token for HTTP
+                                                          authentication
+                                                        properties:
+                                                          tokenSecret:
+                                                            description: SecretKeySelector
+                                                              selects a key of a Secret.
                                                             properties:
                                                               key:
                                                                 description: key is
@@ -27071,6 +27377,38 @@ spec:
                                             usernameSecret:
                                               description: UsernameSecret is the secret
                                                 selector to the repository username
+                                              properties:
+                                                key:
+                                                  description: key is the key of the
+                                                    secret to select from.  Must be
+                                                    a valid secret key.
+                                                  type: string
+                                                name:
+                                                  default: ""
+                                                  description: |-
+                                                    name of the referent.
+                                                    This field is effectively required, but due to backwards compatibility is
+                                                    allowed to be empty. Instances of this type with an empty value here are
+                                                    almost certainly wrong.
+                                                    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                  type: string
+                                                optional:
+                                                  description: optional specifies
+                                                    whether the Secret or its key
+                                                    must be defined
+                                                  type: boolean
+                                              required:
+                                              - key
+                                              type: object
+                                              x-kubernetes-map-type: atomic
+                                          type: object
+                                        bearer:
+                                          description: BearerAuth holds the bearer
+                                            token for HTTP authentication
+                                          properties:
+                                            tokenSecret:
+                                              description: SecretKeySelector selects
+                                                a key of a Secret.
                                               properties:
                                                 key:
                                                   description: key is the key of the
@@ -30103,6 +30441,37 @@ spec:
                                             type: object
                                             x-kubernetes-map-type: atomic
                                         type: object
+                                      bearer:
+                                        description: BearerAuth holds the bearer token
+                                          for HTTP authentication
+                                        properties:
+                                          tokenSecret:
+                                            description: SecretKeySelector selects
+                                              a key of a Secret.
+                                            properties:
+                                              key:
+                                                description: key is the key of the
+                                                  secret to select from.  Must be
+                                                  a valid secret key.
+                                                type: string
+                                              name:
+                                                default: ""
+                                                description: |-
+                                                  name of the referent.
+                                                  This field is effectively required, but due to backwards compatibility is
+                                                  allowed to be empty. Instances of this type with an empty value here are
+                                                  almost certainly wrong.
+                                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                type: string
+                                              optional:
+                                                description: optional specifies whether
+                                                  the Secret or its key must be defined
+                                                type: boolean
+                                            required:
+                                            - key
+                                            type: object
+                                            x-kubernetes-map-type: atomic
+                                        type: object
                                       clientCert:
                                         description: ClientCertAuth holds necessary
                                           information for client authentication via
@@ -31540,6 +31909,37 @@ spec:
                                             type: object
                                             x-kubernetes-map-type: atomic
                                         type: object
+                                      bearer:
+                                        description: BearerAuth holds the bearer token
+                                          for HTTP authentication
+                                        properties:
+                                          tokenSecret:
+                                            description: SecretKeySelector selects
+                                              a key of a Secret.
+                                            properties:
+                                              key:
+                                                description: key is the key of the
+                                                  secret to select from.  Must be
+                                                  a valid secret key.
+                                                type: string
+                                              name:
+                                                default: ""
+                                                description: |-
+                                                  name of the referent.
+                                                  This field is effectively required, but due to backwards compatibility is
+                                                  allowed to be empty. Instances of this type with an empty value here are
+                                                  almost certainly wrong.
+                                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                type: string
+                                              optional:
+                                                description: optional specifies whether
+                                                  the Secret or its key must be defined
+                                                type: boolean
+                                            required:
+                                            - key
+                                            type: object
+                                            x-kubernetes-map-type: atomic
+                                        type: object
                                       clientCert:
                                         description: ClientCertAuth holds necessary
                                           information for client authentication via
@@ -32952,6 +33352,38 @@ spec:
                                             usernameSecret:
                                               description: UsernameSecret is the secret
                                                 selector to the repository username
+                                              properties:
+                                                key:
+                                                  description: key is the key of the
+                                                    secret to select from.  Must be
+                                                    a valid secret key.
+                                                  type: string
+                                                name:
+                                                  default: ""
+                                                  description: |-
+                                                    name of the referent.
+                                                    This field is effectively required, but due to backwards compatibility is
+                                                    allowed to be empty. Instances of this type with an empty value here are
+                                                    almost certainly wrong.
+                                                    More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                  type: string
+                                                optional:
+                                                  description: optional specifies
+                                                    whether the Secret or its key
+                                                    must be defined
+                                                  type: boolean
+                                              required:
+                                              - key
+                                              type: object
+                                              x-kubernetes-map-type: atomic
+                                          type: object
+                                        bearer:
+                                          description: BearerAuth holds the bearer
+                                            token for HTTP authentication
+                                          properties:
+                                            tokenSecret:
+                                              description: SecretKeySelector selects
+                                                a key of a Secret.
                                               properties:
                                                 key:
                                                   description: key is the key of the
@@ -38054,6 +38486,39 @@ spec:
                                                     type: object
                                                     x-kubernetes-map-type: atomic
                                                 type: object
+                                              bearer:
+                                                description: BearerAuth holds the
+                                                  bearer token for HTTP authentication
+                                                properties:
+                                                  tokenSecret:
+                                                    description: SecretKeySelector
+                                                      selects a key of a Secret.
+                                                    properties:
+                                                      key:
+                                                        description: key is the key
+                                                          of the secret to select
+                                                          from.  Must be a valid secret
+                                                          key.
+                                                        type: string
+                                                      name:
+                                                        default: ""
+                                                        description: |-
+                                                          name of the referent.
+                                                          This field is effectively required, but due to backwards compatibility is
+                                                          allowed to be empty. Instances of this type with an empty value here are
+                                                          almost certainly wrong.
+                                                          More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                        type: string
+                                                      optional:
+                                                        description: optional specifies
+                                                          whether the Secret or its
+                                                          key must be defined
+                                                        type: boolean
+                                                    required:
+                                                    - key
+                                                    type: object
+                                                    x-kubernetes-map-type: atomic
+                                                type: object
                                               clientCert:
                                                 description: ClientCertAuth holds
                                                   necessary information for client
@@ -39400,6 +39865,42 @@ spec:
                                                           description: UsernameSecret
                                                             is the secret selector
                                                             to the repository username
+                                                          properties:
+                                                            key:
+                                                              description: key is
+                                                                the key of the secret
+                                                                to select from.  Must
+                                                                be a valid secret
+                                                                key.
+                                                              type: string
+                                                            name:
+                                                              default: ""
+                                                              description: |-
+                                                                name of the referent.
+                                                                This field is effectively required, but due to backwards compatibility is
+                                                                allowed to be empty. Instances of this type with an empty value here are
+                                                                almost certainly wrong.
+                                                                More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                                              type: string
+                                                            optional:
+                                                              description: optional
+                                                                specifies whether
+                                                                the Secret or its
+                                                                key must be defined
+                                                              type: boolean
+                                                          required:
+                                                          - key
+                                                          type: object
+                                                          x-kubernetes-map-type: atomic
+                                                      type: object
+                                                    bearer:
+                                                      description: BearerAuth holds
+                                                        the bearer token for HTTP
+                                                        authentication
+                                                      properties:
+                                                        tokenSecret:
+                                                          description: SecretKeySelector
+                                                            selects a key of a Secret.
                                                           properties:
                                                             key:
                                                               description: key is
