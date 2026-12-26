@@ -25,12 +25,24 @@ type Type int
 
 const (
 	Undefined Type = iota
+	WorkflowSpecShutdown
+	WorkflowSpecSuspend
+	ArtifactRepositoryConfigMap
+	ControllerConfigArtifactRepository
 )
 
 func (t *Type) asString() string {
 	switch *t {
 	case Undefined:
 		return `undefined`
+	case WorkflowSpecShutdown:
+		return `workflow spec.shutdown`
+	case WorkflowSpecSuspend:
+		return `workflow spec.suspend`
+	case ArtifactRepositoryConfigMap:
+		return `artifact repository configmap`
+	case ControllerConfigArtifactRepository:
+		return `controller configmap artifactRepository`
 	default:
 		return `unknown`
 	}

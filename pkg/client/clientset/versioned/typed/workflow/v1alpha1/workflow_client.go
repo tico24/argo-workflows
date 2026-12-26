@@ -15,7 +15,9 @@ type ArgoprojV1alpha1Interface interface {
 	ClusterWorkflowTemplatesGetter
 	CronWorkflowsGetter
 	WorkflowsGetter
+	WorkflowActionsGetter
 	WorkflowArtifactGCTasksGetter
+	WorkflowArtifactRepositoriesGetter
 	WorkflowEventBindingsGetter
 	WorkflowTaskResultsGetter
 	WorkflowTaskSetsGetter
@@ -39,8 +41,16 @@ func (c *ArgoprojV1alpha1Client) Workflows(namespace string) WorkflowInterface {
 	return newWorkflows(c, namespace)
 }
 
+func (c *ArgoprojV1alpha1Client) WorkflowActions(namespace string) WorkflowActionInterface {
+	return newWorkflowActions(c, namespace)
+}
+
 func (c *ArgoprojV1alpha1Client) WorkflowArtifactGCTasks(namespace string) WorkflowArtifactGCTaskInterface {
 	return newWorkflowArtifactGCTasks(c, namespace)
+}
+
+func (c *ArgoprojV1alpha1Client) WorkflowArtifactRepositories(namespace string) WorkflowArtifactRepositoryInterface {
+	return newWorkflowArtifactRepositories(c, namespace)
 }
 
 func (c *ArgoprojV1alpha1Client) WorkflowEventBindings(namespace string) WorkflowEventBindingInterface {
@@ -103,7 +113,9 @@ func setConfigDefaults(config *rest.Config) {
 	gv := workflowv1alpha1.SchemeGroupVersion
 	config.GroupVersion = &gv
 	config.APIPath = "/apis"
-	config.NegotiatedSerializer = rest.CodecFactoryForGeneratedClient(scheme.Scheme, scheme.Codecs).WithoutConversion()
+	if config.NegotiatedSerializer == nil {
+		config.NegotiatedSerializer = rest.CodecFactoryForGeneratedClient(scheme.Scheme, scheme.Codecs).WithoutConversion()
+	}
 
 	if config.UserAgent == "" {
 		config.UserAgent = rest.DefaultKubernetesUserAgent()

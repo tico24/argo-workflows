@@ -63,6 +63,12 @@ rules:
   - list
   - watch
 - apiGroups:
+  - argoproj.io
+  resources:
+  - workflowartifactrepositories
+  verbs:
+  - get
+- apiGroups:
     - argoproj.io
   resources:
     - workflowtaskresults
@@ -73,6 +79,22 @@ rules:
     - patch
     - delete
     - deletecollection
+- apiGroups:
+    - argoproj.io
+  resources:
+    - workflowactions
+  verbs:
+    - create
+    - get
+    - list
+    - watch
+    - delete
+- apiGroups:
+    - argoproj.io
+  resources:
+    - workflowactions/status
+  verbs:
+    - update
 - apiGroups:
   - ""
   resources:

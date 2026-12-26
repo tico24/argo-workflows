@@ -42,8 +42,13 @@ type Config struct {
 	// KubeConfig specifies a kube config file for the wait & init containers
 	KubeConfig *KubeConfig `json:"kubeConfig,omitempty"`
 
-	// ArtifactRepository contains the default location of an artifact repository for container artifacts
+	// ArtifactRepository contains the default location of an artifact repository for container artifacts.
+	// This is deprecated in v4.2, use artifactRepositoryRef with a WorkflowArtifactRepository in the controller's namespace.
 	ArtifactRepository wfv1.ArtifactRepository `json:"artifactRepository,omitzero"`
+
+	// ArtifactRepositoryRef names the WorkflowArtifactRepository in the controller's namespace that is the default for every namespace
+	// that has no default of its own. A WorkflowArtifactRepository named `default` only applies to its own namespace.
+	ArtifactRepositoryRef ArtifactRepositoryRef `json:"artifactRepositoryRef,omitzero"`
 
 	// Namespace is a label selector filter to limit the controller's watch to a specific namespace
 	Namespace string `json:"namespace,omitempty"`
@@ -112,6 +117,10 @@ type Config struct {
 
 	// Workflow retention by number of workflows
 	RetentionPolicy *RetentionPolicy `json:"retentionPolicy,omitempty"`
+
+	// WorkflowActionTTLSeconds is how long, in seconds, a WorkflowAction is retained after it reaches a
+	// terminal phase before the controller deletes it. Defaults to 86400 (24 hours). 0 deletes immediately.
+	WorkflowActionTTLSeconds *int64 `json:"workflowActionTTLSeconds,omitempty"`
 
 	// NavColor is an ui navigation bar background color
 	NavColor string `json:"navColor,omitempty"`
@@ -385,6 +394,14 @@ func (c Config) GetPodGCDeleteDelayDuration() time.Duration {
 	return c.PodGCDeleteDelayDuration.Duration
 }
 
+// GetWorkflowActionTTL returns the TTL for terminal WorkflowActions, defaulting to 24h
+func (c Config) GetWorkflowActionTTL() time.Duration {
+	if c.WorkflowActionTTLSeconds == nil {
+		return 24 * time.Hour
+	}
+	return time.Duration(*c.WorkflowActionTTLSeconds) * time.Second
+}
+
 func (c Config) ValidateProtocol(inputProtocol string, allowedProtocol []string) error {
 	if slices.Contains(allowedProtocol, inputProtocol) {
 		return nil
@@ -414,6 +431,12 @@ func (c *Config) Sanitize(allowedProtocol []string) error {
 type PodSpecLogStrategy struct {
 	FailedPod bool `json:"failedPod,omitempty"`
 	AllPods   bool `json:"allPods,omitempty"`
+}
+
+// ArtifactRepositoryRef refers to a WorkflowArtifactRepository by name.
+type ArtifactRepositoryRef struct {
+	// Name is the name of the WorkflowArtifactRepository.
+	Name string `json:"name,omitempty"`
 }
 
 // KubeConfig is used for wait & init sidecar containers to communicate with a k8s apiserver by an out-of-cluster method;
@@ -458,7 +481,7 @@ func (c DBConfig) ConnectionTimeout() time.Duration {
 
 // DBReconnectConfig contains database reconnect settings
 type DBReconnectConfig struct {
-	// MaxRetries defines how many connection attempts should be made before we give up. Default: 5
+	// MaxRetries defines how many times a database operation retries connecting after a network error before it fails. A later operation tries to reconnect again. Default: 5
 	MaxRetries int `json:"maxRetries"`
 	// BaseDelaySeconds delays retries by this amount multiplied by the retryMultiple, capped to `maxDelaySeconds`. Default: 0 (100ms)
 	BaseDelaySeconds int `json:"baseDelaySeconds"`

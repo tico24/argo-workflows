@@ -7,6 +7,12 @@ the [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summar
 
 ## Upgrading to v4.2
 
+### The `getHostByName` Sprig function is removed from expressions
+
+`sprig.getHostByName` is no longer available in expressions, as `sprig.env` and `sprig.expandenv` already were.
+It looked up a host name from whichever process evaluates the expression.
+An expression that calls it no longer evaluates.
+
 ### ContainerSet siblings are no longer terminated when one container fails
 
 Previously, as soon as any container in a `containerSet` exited with a non-zero exit code, the controller terminated the whole pod, killing any sibling containers that were still running.
@@ -286,6 +292,71 @@ This version of client-java has a newer API interface, so if your project also c
 `WorkflowSpec.podDisruptionBudget` is now the client-java type `io.kubernetes.client.openapi.models.V1PodDisruptionBudgetSpec`, like the other Kubernetes types the SDK maps to client-java.
 The generated `IoK8sApiPolicyV1PodDisruptionBudgetSpec` model is gone.
 If you set this field, construct a `V1PodDisruptionBudgetSpec` instead.
+
+### Workflow actions go through a WorkflowAction resource
+
+Stop, terminate, suspend and resume are now performed by the workflow controller from a new namespaced WorkflowAction custom resource ([#16920](https://github.com/argoproj/argo-workflows/pull/16920)), and so is setting a suspended node's phase, message or output parameters (`argo node set`), and retrying a live or archived Workflow (`argo retry` and `argo archive retry`); see the Workflow Actions page for how to use it.
+Install the updated CRDs (they include `workflowactions.argoproj.io`) before upgrading the workflow controller.
+The controller waits for its WorkflowAction informer to sync before it processes anything, so without the CRD, or without `list` and `watch` on `workflowactions` in the controller's role, no workflows run at all.
+Upgrade the workflow controller before, or together with, the Argo Server: a new server against an old controller cannot perform these actions.
+The same applies to the `argo` CLI when used without an Argo Server, which now also needs a running controller for `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` and `argo retry`.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller needs `create`, `get`, `list`, `watch` and `delete` on `workflowactions` and `update` on `workflowactions/status`; the Argo Server needs `create`, `get` and `watch` on `workflowactions`.
+In `client` auth mode the action is created with the caller's identity, and with SSO or header RBAC with the service account the caller maps to, so roles bound to those users or service accounts that could `patch` `workflows` need `create`, `get` and `watch` on `workflowactions` too, or the stop, terminate, suspend and resume endpoints fail with a permission error.
+Roles used to retry need the same three verbs; they no longer need `update` on `workflows` or `delete` on `pods`, nor `create` on `workflows` to retry an archived Workflow.
+The bundled Argo Server roles have therefore lost `delete` on `pods`: anything else you run with the Argo Server's service account that relied on it needs its own role.
+They keep `update` on `workflows`, because the Argo Server requires it of anyone who updates a database synchronization limit; keep it in your own roles that are used for that.
+The same applies to roles that could only `get` and `update` `workflows`, which was enough for the set endpoint (`argo node set`): it now needs `create`, `get` and `watch` on `workflowactions` instead of `update` on `workflows`.
+The UI no longer uses the set endpoint: it resumes a suspended node with its output parameters through the resume endpoint, in one request.
+An older Argo Server ignores the output parameters in that request and resumes the node without them, so finish upgrading every Argo Server replica before anyone resumes such a node from the new UI.
+If you roll back, do it for every replica and then reload any open UI pages before resuming such a node.
+The older UI and `argo node set` use the old set endpoint, and an older Argo Server, or an older `argo` CLI without one, retries by deleting pods and updating or recreating the Workflow itself, so also restore `update` and `create` on `workflows` and `delete` on `pods` to any role you removed them from.
+Without an Argo Server, the credentials the `argo` CLI runs with need `create`, `get` and `watch` on `workflowactions` for `argo stop`, `argo terminate`, `argo suspend`, `argo resume`, `argo node set` and `argo retry`.
+That includes a workflow step that runs one of these commands under its pod's service account.
+Roles that use a resource wildcard in the `argoproj.io` group silently gain the ability to create actions.
+Anyone who can create WorkflowActions can now also do what `argo node set` does, which used to need `update` on `workflows`: a ValidatingAdmissionPolicy that restricts `Resume` or `Stop` must restrict `Set` too.
+They can also retry a Workflow with different parameters, and recreate an archived one in the same namespace if they know its UID; the Workflow Actions page has policy expressions that prevent either.
+The controller, not the user who retries, now updates or recreates the Workflow, so an admission policy on `workflows` that depends on who makes the request no longer sees that user: apply it to the creation of `workflowactions` too.
+
+The stop, terminate, suspend, resume, set and retry endpoints now wait up to 30 seconds for the controller to apply the action and return `DeadlineExceeded` if it has not; the action stays recorded, the controller may still apply it, and its `status` shows the outcome.
+The set endpoint now reports a request it cannot apply, such as a `nodeFieldSelector` matching no suspend node, as `InvalidArgument` rather than `Internal`.
+A retry now starts only once the pods of the nodes it runs again are gone, which usually takes a few seconds, and can outlast the 30 seconds if there are many pods or one is slow to terminate.
+Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is deprecated.
+
+### Artifact repositories are configured with WorkflowArtifactRepository resources
+
+Artifact repositories are now configured with a new namespaced WorkflowArtifactRepository custom resource, and workflows choose one with `artifactRepositoryRef.name`.
+A workflow without `artifactRepositoryRef` uses the WorkflowArtifactRepository named `default` in its own namespace, then the default key of the deprecated `artifact-repositories` config map in its namespace, then the WorkflowArtifactRepository in the controller's namespace that `artifactRepositoryRef.name` in the `workflow-controller-configmap` names, if you set one, then the deprecated `artifactRepository` in the same config map.
+`artifactRepositoryRef.name` in the `workflow-controller-configmap` therefore takes precedence over `artifactRepository`, and a WorkflowArtifactRepository named `default` only applies to the namespace it is in, including the controller's namespace.
+Artifact repository config maps, `artifactRepositoryRef.configMap`, `artifactRepositoryRef.key` and `artifactRepository` in the `workflow-controller-configmap` are deprecated and still work.
+Install the updated CRDs (they include `workflowartifactrepositories.argoproj.io`) before upgrading the workflow controller.
+
+If you maintain your own RBAC rather than using the bundled roles: the workflow controller and the Argo Server need `get` on `workflowartifactrepositories`, in the workflow's namespace and in the controller's namespace.
+The Argo Server uses it to resolve the repository for artifact uploads and downloads.
+Without it, a workflow without `artifactRepositoryRef` skips WorkflowArtifactRepositories and uses the deprecated config maps, and a workflow with `artifactRepositoryRef.name` can't resolve its repository.
+
+The Argo Server now looks for the deprecated artifact repository config maps in the namespace it is installed in, rather than its managed namespace.
+The quick-start manifests now configure an S3 (MinIO) artifact repository rather than the `test` plugin.
+
+Before you roll back, remove `artifactRepositoryRef` from the `workflow-controller-configmap` and put `artifactRepository` back, because an earlier workflow controller and Argo Server reject the unknown key and don't start.
+An earlier workflow controller also ignores WorkflowArtifactRepositories and `artifactRepositoryRef.name` in workflows.
+A workflow that uses `name` then looks like it has an empty `artifactRepositoryRef`, so the earlier controller only tries the `artifact-repositories` config maps and fails the workflow if none has a default, without reaching `artifactRepository`.
+A workflow without `artifactRepositoryRef` still falls back to `artifactRepository`.
+Keep an `artifact-repositories` config map with a default until the rollback is no longer possible.
+
+### Java SDK versions no longer have a `v` prefix
+
+Argo Workflows now publishes the Java SDK without the `v` prefix, so depend on `4.2.0` rather than `v4.2.0`.
+Earlier versions on GitHub Packages, before the 4.2.0 release candidates, keep the prefix, for example `v4.1.7`.
+If your build derives the SDK version from the Argo Workflows release tag, remove the leading `v` from the 4.2.0 release candidates onwards, for example `4.2.0-rc1`.
+
+### `templateReferencing` Strict and Secure reject a Workflow's own `configMapKeyRef` parameters
+
+With `templateReferencing: Strict` or `Secure`, a Workflow that sets `valueFrom.configMapKeyRef` on an entry of `arguments.parameters` used to run.
+It now goes to `Error` unless the ConfigMap and key match the ones the WorkflowTemplate gives that parameter, or the workflow defaults if the WorkflowTemplate does not set it.
+The same applies from v4.1.9 and v4.0.18, the next patch releases.
+To fix an affected Workflow, move the `configMapKeyRef` into the WorkflowTemplate, or pass a plain `value`.
+[Workflow Restrictions](workflow-restrictions.md) describes the rule.
 
 ## Upgrading to v4.1.2
 

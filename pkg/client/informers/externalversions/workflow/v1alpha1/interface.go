@@ -8,21 +8,25 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// ClusterWorkflowTemplates returns a ClusterWorkflowTemplateInformer.
+	// ClusterWorkflowTemplates returns a TypedClusterWorkflowTemplateInformer.
 	ClusterWorkflowTemplates() TypedClusterWorkflowTemplateInformer
-	// CronWorkflows returns a CronWorkflowInformer.
+	// CronWorkflows returns a TypedCronWorkflowInformer.
 	CronWorkflows() TypedCronWorkflowInformer
-	// Workflows returns a WorkflowInformer.
+	// Workflows returns a TypedWorkflowInformer.
 	Workflows() TypedWorkflowInformer
-	// WorkflowArtifactGCTasks returns a WorkflowArtifactGCTaskInformer.
+	// WorkflowActions returns a TypedWorkflowActionInformer.
+	WorkflowActions() TypedWorkflowActionInformer
+	// WorkflowArtifactGCTasks returns a TypedWorkflowArtifactGCTaskInformer.
 	WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer
-	// WorkflowEventBindings returns a WorkflowEventBindingInformer.
+	// WorkflowArtifactRepositories returns a TypedWorkflowArtifactRepositoryInformer.
+	WorkflowArtifactRepositories() TypedWorkflowArtifactRepositoryInformer
+	// WorkflowEventBindings returns a TypedWorkflowEventBindingInformer.
 	WorkflowEventBindings() TypedWorkflowEventBindingInformer
-	// WorkflowTaskResults returns a WorkflowTaskResultInformer.
+	// WorkflowTaskResults returns a TypedWorkflowTaskResultInformer.
 	WorkflowTaskResults() TypedWorkflowTaskResultInformer
-	// WorkflowTaskSets returns a WorkflowTaskSetInformer.
+	// WorkflowTaskSets returns a TypedWorkflowTaskSetInformer.
 	WorkflowTaskSets() TypedWorkflowTaskSetInformer
-	// WorkflowTemplates returns a WorkflowTemplateInformer.
+	// WorkflowTemplates returns a TypedWorkflowTemplateInformer.
 	WorkflowTemplates() TypedWorkflowTemplateInformer
 }
 
@@ -52,9 +56,19 @@ func (v *version) Workflows() TypedWorkflowInformer {
 	return &workflowInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
+// WorkflowActions returns a TypedWorkflowActionInformer.
+func (v *version) WorkflowActions() TypedWorkflowActionInformer {
+	return &workflowActionInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
 // WorkflowArtifactGCTasks returns a TypedWorkflowArtifactGCTaskInformer.
 func (v *version) WorkflowArtifactGCTasks() TypedWorkflowArtifactGCTaskInformer {
 	return &workflowArtifactGCTaskInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
+}
+
+// WorkflowArtifactRepositories returns a TypedWorkflowArtifactRepositoryInformer.
+func (v *version) WorkflowArtifactRepositories() TypedWorkflowArtifactRepositoryInformer {
+	return &workflowArtifactRepositoryInformer{factory: v.factory, namespace: v.namespace, tweakListOptions: v.tweakListOptions}
 }
 
 // WorkflowEventBindings returns a TypedWorkflowEventBindingInformer.

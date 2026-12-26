@@ -22,6 +22,14 @@ type WorkflowListerExpansion interface{}
 // WorkflowNamespaceLister.
 type WorkflowNamespaceListerExpansion interface{}
 
+// WorkflowActionListerExpansion allows custom methods to be added to
+// WorkflowActionLister.
+type WorkflowActionListerExpansion interface{}
+
+// WorkflowActionNamespaceListerExpansion allows custom methods to be added to
+// WorkflowActionNamespaceLister.
+type WorkflowActionNamespaceListerExpansion interface{}
+
 // WorkflowArtifactGCTaskListerExpansion allows custom methods to be added to
 // WorkflowArtifactGCTaskLister.
 type WorkflowArtifactGCTaskListerExpansion interface{}
@@ -29,6 +37,14 @@ type WorkflowArtifactGCTaskListerExpansion interface{}
 // WorkflowArtifactGCTaskNamespaceListerExpansion allows custom methods to be added to
 // WorkflowArtifactGCTaskNamespaceLister.
 type WorkflowArtifactGCTaskNamespaceListerExpansion interface{}
+
+// WorkflowArtifactRepositoryListerExpansion allows custom methods to be added to
+// WorkflowArtifactRepositoryLister.
+type WorkflowArtifactRepositoryListerExpansion interface{}
+
+// WorkflowArtifactRepositoryNamespaceListerExpansion allows custom methods to be added to
+// WorkflowArtifactRepositoryNamespaceLister.
+type WorkflowArtifactRepositoryNamespaceListerExpansion interface{}
 
 // WorkflowEventBindingListerExpansion allows custom methods to be added to
 // WorkflowEventBindingLister.

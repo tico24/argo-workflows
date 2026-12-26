@@ -4,7 +4,7 @@ convert workflow manifests from legacy format to current format
 
 ### Synopsis
 
-Converts singular schedule, mutex and semaphore fields to the new plural versions, outputting to stdout
+Converts singular schedule, mutex and semaphore fields to the new plural versions, and artifact repository config maps and artifactRepositoryRef keys to WorkflowArtifactRepositories, outputting to stdout
 
 ```
 argo convert FILE... [flags]
@@ -25,6 +25,10 @@ argo convert FILE... [flags]
 # Convert from stdin:
 
   cat workflow.yaml | argo convert -
+
+# Convert artifact repository config maps:
+
+  kubectl get configmap workflow-controller-configmap artifact-repositories -n argo -o yaml | argo convert -
 ```
 
 ### Options
@@ -51,7 +55,7 @@ argo convert FILE... [flags]
       --context string                          The name of the kubeconfig context to use
       --disable-compression[=true|false]        If true, opt-out of response compression for all requests to the server
       --gloglevel int                           Set the glog logging level
-  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used only when either ARGO_HTTP1 or --argo-http1 is set to true.
+  -H, --header strings                          Sets additional header to all requests made by Argo CLI. (Can be repeated multiple times to add multiple headers, also supports comma separated headers) Used when ARGO_HTTP1 or --argo-http1 is set to true, and for HTTP requests such as 'argo auth login' preflight.
       --insecure-skip-tls-verify[=true|false]   If true, the server's certificate will not be checked for validity. This will make your HTTPS connections insecure
   -k, --insecure-skip-verify[=true|false]       If true, the Argo Server's certificate will not be checked for validity. This will make your HTTPS connections insecure. Defaults to the ARGO_INSECURE_SKIP_VERIFY environment variable.
       --instanceid string                       submit with a specific controller's instance id label. Default to the ARGO_INSTANCEID environment variable.

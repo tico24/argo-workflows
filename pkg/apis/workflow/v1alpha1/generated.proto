@@ -211,14 +211,20 @@ message ArtifactRepository {
   optional PluginArtifactRepository plugin = 8;
 }
 
-// ArtifactRepositoryRef is a reference to an artifact repository config map.
+// ArtifactRepositoryRef is a reference to an artifact repository.
 // +protobuf.options.(gogoproto.goproto_stringer)=false
 message ArtifactRepositoryRef {
   // The name of the config map. Defaults to "artifact-repositories".
+  // The config map is deprecated in v4.2, use name instead.
   optional string configMap = 1;
 
   // The config map key. Defaults to the value of the "workflows.argoproj.io/default-artifact-repository" annotation.
+  // The config map is deprecated in v4.2, use name instead.
   optional string key = 2;
+
+  // The name of a WorkflowArtifactRepository in the workflow's namespace or the controller's namespace.
+  // If nonempty, configMap and key are ignored.
+  optional string name = 3;
 }
 
 // ArtifactRepositoryRefStatus is the resolved artifact repository reference with namespace info.
@@ -226,10 +232,10 @@ message ArtifactRepositoryRef {
 message ArtifactRepositoryRefStatus {
   optional ArtifactRepositoryRef artifactRepositoryRef = 1;
 
-  // The namespace of the config map. Defaults to the workflow's namespace, or the controller's namespace (if found).
+  // The namespace of the config map or WorkflowArtifactRepository. Defaults to the workflow's namespace, or the controller's namespace (if found).
   optional string namespace = 2;
 
-  // If this ref represents the default artifact repository, rather than a config map.
+  // If this ref represents the artifactRepository in the controller config, rather than a WorkflowArtifactRepository or a config map.
   optional bool default = 3;
 
   // The repository the workflow will use.
@@ -283,6 +289,8 @@ message ArtifactoryArtifact {
 }
 
 // ArtifactoryArtifactRepository defines the controller configuration for an artifactory artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.usernameSecret) && size(self.usernameSecret.name) > 0 && size(self.usernameSecret.key) > 0 && has(self.passwordSecret) && size(self.passwordSecret.name) > 0 && size(self.passwordSecret.key) > 0",message="usernameSecret and passwordSecret with a name and key are required"
+// +kubebuilder:validation:XValidation:rule="has(self.repoURL) && size(self.repoURL) > 0",message="repoURL is required"
 message ArtifactoryArtifactRepository {
   optional ArtifactoryAuth artifactoryAuth = 1;
 
@@ -311,6 +319,8 @@ message AzureArtifact {
 }
 
 // AzureArtifactRepository defines the controller configuration for an Azure Blob Storage artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.endpoint) && size(self.endpoint) > 0 && has(self.container) && size(self.container) > 0",message="endpoint and container are required"
+// +kubebuilder:validation:XValidation:rule="(has(self.useSDKCreds) && self.useSDKCreds) || (has(self.accountKeySecret) && size(self.accountKeySecret.name) > 0 && size(self.accountKeySecret.key) > 0)",message="accountKeySecret with a name and key is required unless useSDKCreds is true"
 message AzureArtifactRepository {
   optional AzureBlobContainer blobContainer = 1;
 
@@ -360,6 +370,11 @@ message BasicAuth {
 
   // PasswordSecret is the secret selector to the repository password
   optional .k8s.io.api.core.v1.SecretKeySelector passwordSecret = 2;
+}
+
+// BearerAuth holds the bearer token for HTTP authentication
+message BearerAuth {
+  optional .k8s.io.api.core.v1.SecretKeySelector tokenSecret = 1;
 }
 
 // Cache is the configuration for the type of cache to be used
@@ -700,6 +715,7 @@ message GCSArtifact {
 }
 
 // GCSArtifactRepository defines the controller configuration for a GCS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0",message="bucket is required"
 message GCSArtifactRepository {
   optional GCSBucket gCSBucket = 1;
 
@@ -786,6 +802,10 @@ message HDFSArtifact {
 }
 
 // HDFSArtifactRepository defines the controller configuration for an HDFS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.addresses) && size(self.addresses) > 0",message="addresses is required"
+// +kubebuilder:validation:XValidation:rule="(has(self.hdfsUser) && size(self.hdfsUser) > 0) || has(self.krbCCacheSecret) || has(self.krbKeytabSecret)",message="hdfsUser is required unless krbCCacheSecret or krbKeytabSecret is set"
+// +kubebuilder:validation:XValidation:rule="!has(self.krbKeytabSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0 && has(self.krbUsername) && size(self.krbUsername) > 0 && has(self.krbRealm) && size(self.krbRealm) > 0)",message="krbConfigConfigMap, krbServicePrincipalName, krbUsername and krbRealm are required with krbKeytabSecret"
+// +kubebuilder:validation:XValidation:rule="!has(self.krbCCacheSecret) || (has(self.krbConfigConfigMap) && has(self.krbServicePrincipalName) && size(self.krbServicePrincipalName) > 0)",message="krbConfigConfigMap and krbServicePrincipalName are required with krbCCacheSecret"
 message HDFSArtifactRepository {
   optional HDFSConfig hDFSConfig = 1;
 
@@ -883,12 +903,19 @@ message HTTPArtifact {
   optional bool saveStreamViaFile = 4;
 }
 
+// HTTPAuth describes how to authenticate to an HTTP artifact server.
+// When more than one method is set, the Authorization header comes from
+// OAuth2 if set, otherwise from Bearer, otherwise from BasicAuth.
+// ClientCert replaces the HTTP client, so setting it disables OAuth2;
+// it combines with a Bearer or BasicAuth header.
 message HTTPAuth {
   optional ClientCertAuth clientCert = 1;
 
   optional OAuth2Auth oauth2 = 2;
 
   optional BasicAuth basicAuth = 3;
+
+  optional BearerAuth bearer = 4;
 }
 
 // HTTPBodySource contains the source of the HTTP body.
@@ -1264,6 +1291,8 @@ message OSSArtifact {
 }
 
 // OSSArtifactRepository defines the controller configuration for an OSS artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0 && has(self.endpoint) && size(self.endpoint) > 0",message="bucket and endpoint are required"
+// +kubebuilder:validation:XValidation:rule="(has(self.useSDKCreds) && self.useSDKCreds) || !has(self.accessKeySecret) || size(self.accessKeySecret.name) == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name) > 0)",message="secretKeySecret with a name is required with accessKeySecret unless useSDKCreds is true"
 message OSSArtifactRepository {
   optional OSSBucket oSSBucket = 1;
 
@@ -1391,6 +1420,7 @@ message PluginArtifact {
 }
 
 // PluginArtifactRepository defines the controller configuration for a plugin artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.name) && size(self.name) > 0",message="name is required"
 message PluginArtifactRepository {
   optional string name = 1;
 
@@ -1709,6 +1739,33 @@ message ResourceTemplate {
   repeated string flags = 7;
 }
 
+// ResumeAction parameterizes a Resume action
+// +kubebuilder:validation:XValidation:rule="!has(self.outputParameters) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="outputParameters requires a nodeFieldSelector"
+message ResumeAction {
+  // NodeFieldSelector selects suspended nodes to resume. Empty resumes the whole workflow.
+  optional string nodeFieldSelector = 1;
+
+  // OutputParameters sets raw output parameters on the resumed suspend nodes
+  map<string, string> outputParameters = 2;
+}
+
+// RetryAction parameterizes a Retry action, which re-runs the failed nodes of a completed Workflow
+// +kubebuilder:validation:XValidation:rule="(has(self.restartSuccessful) && self.restartSuccessful) == (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="restartSuccessful and nodeFieldSelector must be set together"
+message RetryAction {
+  // RestartSuccessful also re-runs the successful nodes selected by nodeFieldSelector, which it requires
+  optional bool restartSuccessful = 1;
+
+  // NodeFieldSelector selects the successful nodes to re-run. It requires restartSuccessful.
+  optional string nodeFieldSelector = 2;
+
+  // Parameters overrides the Workflow's arguments, by parameter name
+  map<string, string> parameters = 3;
+
+  // Archived retries a Workflow that is no longer in the cluster, by recreating it from the archive.
+  // It requires workflowRef.uid, the UID of the archived Workflow.
+  optional bool archived = 4;
+}
+
 // RetryAffinity prevents running steps on the same host.
 message RetryAffinity {
   optional RetryNodeAntiAffinity nodeAntiAffinity = 1;
@@ -1748,6 +1805,12 @@ message S3Artifact {
 }
 
 // S3ArtifactRepository defines the controller configuration for an S3 artifact repository
+// +kubebuilder:validation:XValidation:rule="has(self.bucket) && size(self.bucket) > 0 && has(self.endpoint) && size(self.endpoint) > 0",message="bucket and endpoint are required"
+// +kubebuilder:validation:XValidation:rule="!has(self.accessKeySecret) || size(self.accessKeySecret.name) == 0 || (has(self.secretKeySecret) && size(self.secretKeySecret.name) > 0)",message="secretKeySecret with a name is required with accessKeySecret"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.encryptionOptions.kmsKeyId) || size(self.encryptionOptions.kmsKeyId) == 0",message="serverSideCustomerKeySecret and kmsKeyId cannot be set together"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || !has(self.insecure) || !self.insecure",message="serverSideCustomerKeySecret requires TLS, so insecure cannot be true"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (has(self.encryptionOptions.enableEncryption) && self.encryptionOptions.enableEncryption)",message="serverSideCustomerKeySecret requires enableEncryption, otherwise the secret is not mounted"
+// +kubebuilder:validation:XValidation:rule="!has(self.encryptionOptions) || !has(self.encryptionOptions.serverSideCustomerKeySecret) || (size(self.encryptionOptions.serverSideCustomerKeySecret.name) > 0 && size(self.encryptionOptions.serverSideCustomerKeySecret.key) > 0)",message="serverSideCustomerKeySecret requires a name and key"
 message S3ArtifactRepository {
   optional S3Bucket s3Bucket = 1;
 
@@ -1808,6 +1871,17 @@ message S3Bucket {
   //
   // +kubebuilder:validation:Enum="";path;virtual-hosted
   optional string addressingStyle = 13;
+
+  // TokenExpirationSeconds specifies the expiration time, in seconds, for the token
+  // obtained via AWS STS. It only applies to STS assumed-role credentials (when RoleARN is
+  // set) and STS web-identity credentials (when UseSDKCreds is set and web-identity
+  // environment variables are configured, e.g. EKS IRSA); it is forwarded as the STS
+  // DurationSeconds and must be between 900 and 43200 seconds, matching the AWS STS allowed
+  // range, otherwise the request is rejected. It has no effect on static credentials or
+  // other SDK-resolved credential providers.
+  // +kubebuilder:validation:Minimum=900
+  // +kubebuilder:validation:Maximum=43200
+  optional int32 tokenExpirationSeconds = 14;
 }
 
 // S3EncryptionOptions used to determine encryption options during s3 operations
@@ -1877,6 +1951,37 @@ message Sequence {
 
   // Format is a printf format string to format the value in the sequence
   optional string format = 4;
+}
+
+// SetAction parameterizes a Set action, which sets the phase, message or supplied output
+// parameters of the active suspend nodes selected by nodeFieldSelector. Without a phase the nodes
+// stay suspended, so outputs and a message can be set ahead of a later Resume.
+// +kubebuilder:validation:XValidation:rule="has(self.phase) || (has(self.message) && size(self.message) > 0) || (has(self.outputParameters) && size(self.outputParameters) > 0)",message="set requires at least one of phase, message or outputParameters"
+message SetAction {
+  // NodeFieldSelector selects the suspend nodes to set
+  // +kubebuilder:validation:MinLength=1
+  optional string nodeFieldSelector = 1;
+
+  // Phase to set the selected nodes to. Empty leaves them suspended.
+  // +kubebuilder:validation:Enum=Succeeded;Failed;Error
+  optional string phase = 2;
+
+  // Message to set on the selected nodes
+  optional string message = 3;
+
+  // OutputParameters sets supplied (valueFrom.supplied) output parameters of the selected nodes
+  map<string, string> outputParameters = 4;
+}
+
+// StopAction parameterizes a Stop action
+// +kubebuilder:validation:XValidation:rule="!has(self.message) || (has(self.nodeFieldSelector) && size(self.nodeFieldSelector) > 0)",message="message requires a nodeFieldSelector"
+message StopAction {
+  // Message set on the stopped suspended nodes selected by nodeFieldSelector. It has no effect
+  // when stopping the whole workflow, so it requires a nodeFieldSelector.
+  optional string message = 1;
+
+  // NodeFieldSelector selects suspended nodes to fail instead of stopping the whole workflow
+  optional string nodeFieldSelector = 2;
 }
 
 // StopStrategy defines if the CronWorkflow should stop scheduling based on an expression.
@@ -2322,6 +2427,89 @@ message Workflow {
   optional WorkflowStatus status = 3;
 }
 
+// WorkflowAction requests the workflow controller to perform a lifecycle action on a Workflow.
+// The controller applies the action during reconciliation and reports the outcome on status.
+// +genclient
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+// +kubebuilder:resource:shortName=wfa
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Target",type=string,JSONPath=`.spec.workflowRef.name`
+// +kubebuilder:printcolumn:name="Action",type=string,JSONPath=`.spec.action`
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+message WorkflowAction {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  optional WorkflowActionSpec spec = 2;
+
+  optional WorkflowActionStatus status = 3;
+}
+
+// WorkflowActionList is a list of WorkflowAction resources.
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowActionList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated WorkflowAction items = 2;
+}
+
+// WorkflowActionRef identifies the target Workflow
+message WorkflowActionRef {
+  // Name of the target Workflow in the same namespace
+  optional string name = 1;
+
+  // UID optionally pins the target across name reuse: when set, the action fails if the named
+  // workflow's UID differs. Leave empty to target whichever workflow currently holds the name.
+  optional string uid = 2;
+}
+
+// WorkflowActionSpec is the requested action. It is immutable after creation.
+// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="spec is immutable"
+// +kubebuilder:validation:XValidation:rule="!has(self.resume) || self.action == 'Resume'",message="resume parameters require action: Resume"
+// +kubebuilder:validation:XValidation:rule="!has(self.stop) || self.action == 'Stop'",message="stop parameters require action: Stop"
+// +kubebuilder:validation:XValidation:rule="!has(self.set) || self.action == 'Set'",message="set parameters require action: Set"
+// +kubebuilder:validation:XValidation:rule="self.action != 'Set' || has(self.set)",message="action: Set requires set parameters"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || self.action == 'Retry'",message="retry parameters require action: Retry"
+// +kubebuilder:validation:XValidation:rule="!has(self.retry) || !has(self.retry.archived) || !self.retry.archived || (has(self.workflowRef.uid) && size(self.workflowRef.uid) > 0)",message="retry.archived requires workflowRef.uid"
+message WorkflowActionSpec {
+  // WorkflowRef is the target Workflow
+  optional WorkflowActionRef workflowRef = 1;
+
+  // Action to perform on the target
+  // +kubebuilder:validation:Enum=Suspend;Resume;Stop;Terminate;Set;Retry
+  optional string action = 2;
+
+  // Resume parameters, only for action: Resume
+  optional ResumeAction resume = 3;
+
+  // Stop parameters, only for action: Stop
+  optional StopAction stop = 4;
+
+  // Set parameters, required for action: Set
+  optional SetAction set = 5;
+
+  // Retry parameters, only for action: Retry
+  optional RetryAction retry = 6;
+}
+
+// WorkflowActionStatus is the observed outcome of the action
+message WorkflowActionStatus {
+  // Phase of the action: Pending, Succeeded or Failed. Empty means Pending.
+  optional string phase = 1;
+
+  // Reason is a machine-readable reason for a Failed phase
+  optional string reason = 2;
+
+  // Message is a human-readable elaboration of Reason
+  optional string message = 3;
+
+  // CompletionTime is when the action reached a terminal phase
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.Time completionTime = 4;
+
+  // ResultingWorkflow is the Workflow a Retry recreated from the archive
+  optional WorkflowActionRef resultingWorkflow = 5;
+}
+
 // WorkflowArtifactGCTask specifies the Artifacts that need to be deleted as well as the status of deletion
 // +genclient
 // +kubebuilder:resource:shortName=wfat
@@ -2341,6 +2529,29 @@ message WorkflowArtifactGCTaskList {
   optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
 
   repeated WorkflowArtifactGCTask items = 2;
+}
+
+// WorkflowArtifactRepository is an artifact repository that workflows can refer to by name.
+// A workflow that does not set artifactRepositoryRef uses the first of these that exists:
+// a WorkflowArtifactRepository named "default" in the workflow's namespace,
+// the deprecated "artifact-repositories" config map in the workflow's namespace, if its default annotation names one of its keys,
+// the WorkflowArtifactRepository in the controller's namespace that artifactRepositoryRef.name in the workflow-controller-configmap names,
+// then the deprecated artifactRepository in the workflow-controller-configmap.
+// +genclient
+// +kubebuilder:resource:shortName=wfar
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowArtifactRepository {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ObjectMeta metadata = 1;
+
+  optional ArtifactRepository spec = 2;
+}
+
+// WorkflowArtifactRepositoryList is list of WorkflowArtifactRepository resources
+// +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
+message WorkflowArtifactRepositoryList {
+  optional .k8s.io.apimachinery.pkg.apis.meta.v1.ListMeta metadata = 1;
+
+  repeated WorkflowArtifactRepository items = 2;
 }
 
 // WorkflowEventBinding is the definition of an event resource
@@ -2443,11 +2654,23 @@ message WorkflowSpec {
   // +kubebuilder:validation:Minimum=1
   optional int64 parallelism = 7;
 
-  // ArtifactRepositoryRef specifies the configMap name and key containing the artifact repository config.
+  // ArtifactRepositoryRef specifies the artifact repository to use: the name of a WorkflowArtifactRepository,
+  // or the deprecated configMap name and key containing the artifact repository config.
   optional ArtifactRepositoryRef artifactRepositoryRef = 8;
 
-  // Suspend will suspend the workflow and prevent execution of any future steps in the workflow
+  // Suspend will suspend the workflow and prevent execution of any future steps in it.
+  // Setting it on a started Workflow is deprecated: suspend or resume a running Workflow with a
+  // WorkflowAction instead. Setting it at creation time still works and is not deprecated, but
+  // startSuspended is preferred for that. It is still honored for now, and the controller keeps
+  // it in sync with status.suspended.
   optional bool suspend = 9;
+
+  // StartSuspended creates the workflow in the suspended state. It is honored exactly once, when
+  // the workflow is first reconciled, before anything has run; changing it on a started workflow
+  // has no effect, and retrying the workflow sets it to false. Resume the workflow with a
+  // WorkflowAction. Setting it to false overrides a true from workflowDefaults or a
+  // WorkflowTemplate.
+  optional bool startSuspended = 48;
 
   // NodeSelector is a selector which will result in all pods of the workflow
   // to be scheduled on the selected node(s). This is able to be overridden by
@@ -2539,7 +2762,9 @@ message WorkflowSpec {
   // Metrics are a list of metrics emitted from this Workflow
   optional Metrics metrics = 32;
 
-  // Shutdown will shutdown the workflow according to its ShutdownStrategy
+  // Shutdown will shutdown the workflow according to its ShutdownStrategy.
+  // Setting it is deprecated: stop or terminate a Workflow with a WorkflowAction instead. It is
+  // still honored for now, unless status.shutdown is set.
   optional string shutdown = 33;
 
   // WorkflowTemplateRef holds a reference to a WorkflowTemplate for execution
@@ -2665,6 +2890,20 @@ message WorkflowStatus {
 
   // TaskResultsCompletionStatus tracks task result completion status (mapped by node ID). Used to prevent premature archiving and garbage collection.
   map<string, bool> taskResultsCompletionStatus = 20;
+
+  // Shutdown is the shutdown strategy the controller accepted from a Stop or Terminate
+  // WorkflowAction. When set it supersedes spec.shutdown.
+  optional string shutdown = 21;
+
+  // AppliedActions records the UIDs of WorkflowActions whose effects have been persisted on this
+  // workflow but whose own status may not have been written yet (a write-ahead record for crash
+  // recovery). Entries are pruned once the action's status is recorded.
+  repeated string appliedActions = 22;
+
+  // Suspended is the workflow-level suspension state the controller accepted from
+  // spec.startSuspended or a Suspend WorkflowAction. The deprecated spec.suspend also suspends
+  // the workflow when its value is true; the workflow is suspended if either is in effect.
+  optional bool suspended = 23;
 }
 
 // WorkflowStep is a reference to a template to execute in a series of step

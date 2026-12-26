@@ -24,8 +24,16 @@ func (c *FakeArgoprojV1alpha1) Workflows(namespace string) v1alpha1.WorkflowInte
 	return newFakeWorkflows(c, namespace)
 }
 
+func (c *FakeArgoprojV1alpha1) WorkflowActions(namespace string) v1alpha1.WorkflowActionInterface {
+	return newFakeWorkflowActions(c, namespace)
+}
+
 func (c *FakeArgoprojV1alpha1) WorkflowArtifactGCTasks(namespace string) v1alpha1.WorkflowArtifactGCTaskInterface {
 	return newFakeWorkflowArtifactGCTasks(c, namespace)
+}
+
+func (c *FakeArgoprojV1alpha1) WorkflowArtifactRepositories(namespace string) v1alpha1.WorkflowArtifactRepositoryInterface {
+	return newFakeWorkflowArtifactRepositories(c, namespace)
 }
 
 func (c *FakeArgoprojV1alpha1) WorkflowEventBindings(namespace string) v1alpha1.WorkflowEventBindingInterface {

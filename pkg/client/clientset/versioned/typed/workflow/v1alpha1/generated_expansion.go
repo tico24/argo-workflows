@@ -8,7 +8,11 @@ type CronWorkflowExpansion interface{}
 
 type WorkflowExpansion interface{}
 
+type WorkflowActionExpansion interface{}
+
 type WorkflowArtifactGCTaskExpansion interface{}
+
+type WorkflowArtifactRepositoryExpansion interface{}
 
 type WorkflowEventBindingExpansion interface{}
 
