@@ -32,7 +32,8 @@ func (n RepositoryNames) Add(repo *wfv1.WorkflowArtifactRepository) error {
 
 // ArtifactRepositoryConfigMap moves deprecated artifact repositories out of a config map into WorkflowArtifactRepositories.
 // The artifactRepository key of a controller config map, or the artifactRepository field of its config key,
-// becomes a WorkflowArtifactRepository named after the config map, which artifactRepositoryRef.name in the config then refers to.
+// becomes a WorkflowArtifactRepository named after the config map, which artifactRepositoryRef.name in the config then refers to
+// unless it already names another one, because that one is the default in use.
 // An artifact repository config map becomes one WorkflowArtifactRepository per key,
 // and its default key is also written as one named default.
 // Any other config map is returned unchanged.
@@ -40,7 +41,13 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 	if data, ok := cm.Data["artifactRepository"]; ok {
 		out := cm.DeepCopy()
 		delete(out.Data, "artifactRepository")
-		out.Data["artifactRepositoryRef"] = "name: " + cm.Name + "\n"
+		var ref map[string]any
+		if err := yaml.Unmarshal([]byte(cm.Data["artifactRepositoryRef"]), &ref); err != nil {
+			return nil, fmt.Errorf("failed to parse artifactRepositoryRef in config map %q: %w", cm.Name, err)
+		}
+		if name, _ := ref["name"].(string); name == "" {
+			out.Data["artifactRepositoryRef"] = "name: " + cm.Name + "\n"
+		}
 		return controllerConfigMap(cm, out, data)
 	}
 	if config, ok := cm.Data["config"]; ok {
@@ -55,7 +62,10 @@ func ArtifactRepositoryConfigMap(cm *corev1.ConfigMap) ([]any, error) {
 				return nil, err
 			}
 			delete(fields, "artifactRepository")
-			fields["artifactRepositoryRef"] = map[string]any{"name": cm.Name}
+			ref, _ := fields["artifactRepositoryRef"].(map[string]any)
+			if name, _ := ref["name"].(string); name == "" {
+				fields["artifactRepositoryRef"] = map[string]any{"name": cm.Name}
+			}
 			out := cm.DeepCopy()
 			rest, err := yaml.Marshal(fields)
 			if err != nil {

@@ -338,7 +338,8 @@ Without it, a workflow without `artifactRepositoryRef` skips WorkflowArtifactRep
 The Argo Server now looks for the deprecated artifact repository config maps in the namespace it is installed in, rather than its managed namespace.
 The quick-start manifests now configure an S3 (MinIO) artifact repository rather than the `test` plugin.
 
-If you roll back, an earlier workflow controller ignores `artifactRepositoryRef.name` and WorkflowArtifactRepositories.
+Before you roll back, remove `artifactRepositoryRef` from the `workflow-controller-configmap` and put `artifactRepository` back, because an earlier workflow controller and Argo Server reject the unknown key and don't start.
+An earlier workflow controller also ignores WorkflowArtifactRepositories and `artifactRepositoryRef.name` in workflows.
 A workflow that uses `name` then looks like it has an empty `artifactRepositoryRef`, so the earlier controller only tries the `artifact-repositories` config maps and fails the workflow if none has a default, without reaching `artifactRepository`.
 A workflow without `artifactRepositoryRef` still falls back to `artifactRepository`.
 Keep an `artifact-repositories` config map with a default until the rollback is no longer possible.

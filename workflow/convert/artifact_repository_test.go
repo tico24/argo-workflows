@@ -30,6 +30,24 @@ func TestArtifactRepositoryConfigMap(t *testing.T) {
 		assert.True(t, *repo.Spec.ArchiveLogs)
 		assert.Equal(t, "my-bucket", repo.Spec.S3.Bucket)
 	})
+	t.Run("ControllerConfigMapKeepsExistingRef", func(t *testing.T) {
+		for _, tt := range []struct{ data, want map[string]string }{
+			{
+				data: map[string]string{"artifactRepository": "s3:\n  bucket: old\n", "artifactRepositoryRef": "name: in-use\n"},
+				want: map[string]string{"artifactRepositoryRef": "name: in-use\n"},
+			},
+			{
+				data: map[string]string{"config": "artifactRepository:\n  s3:\n    bucket: old\nartifactRepositoryRef:\n  name: in-use\n"},
+				want: map[string]string{"config": "artifactRepositoryRef:\n  name: in-use\n"},
+			},
+		} {
+			out, err := ArtifactRepositoryConfigMap(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "workflow-controller-configmap"}, Data: tt.data})
+			require.NoError(t, err)
+			require.Len(t, out, 2)
+			assert.Equal(t, tt.want, out[0].(*corev1.ConfigMap).Data)
+			assert.Equal(t, "old", out[1].(*wfv1.WorkflowArtifactRepository).Spec.S3.Bucket)
+		}
+	})
 	t.Run("ConfigKeyNotAMap", func(t *testing.T) {
 		cm := &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{Name: "other-app", Namespace: "argo"},

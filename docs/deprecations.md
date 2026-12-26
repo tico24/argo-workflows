@@ -105,7 +105,8 @@ A deprecated repository that a WorkflowArtifactRepository named `default` hides 
 The `artifactRepository` in the `workflow-controller-configmap` is replaced by a WorkflowArtifactRepository in the controller's namespace that `artifactRepositoryRef.name` in the same config map names.
 Move the value of `artifactRepository` into the `spec` of that WorkflowArtifactRepository.
 A WorkflowArtifactRepository named `default` isn't used for this, because it is only the default for its own namespace.
-[`argo convert`](cli/argo_convert.md) does this for you, writing the config map without `artifactRepository` but with `artifactRepositoryRef`, and a WorkflowArtifactRepository named after the config map, so that controllers sharing a namespace don't collide:
+[`argo convert`](cli/argo_convert.md) does this for you, writing the config map without `artifactRepository` but with `artifactRepositoryRef`, and a WorkflowArtifactRepository named after the config map, so that controllers sharing a namespace don't collide.
+If `artifactRepositoryRef.name` is already set, `argo convert` keeps it, because that repository is the default in use:
 
 ```bash
 kubectl get configmap workflow-controller-configmap -n argo -o yaml | argo convert - | kubectl apply -f -
