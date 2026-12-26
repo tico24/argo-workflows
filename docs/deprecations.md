@@ -113,7 +113,8 @@ kubectl get configmap workflow-controller-configmap -n argo -o yaml | argo conve
 
 Client-side `kubectl apply` only removes fields that are in the `kubectl.kubernetes.io/last-applied-configuration` annotation.
 If you installed the config map with `--server-side` or changed it with `kubectl edit`, that annotation doesn't list `artifactRepository`, so the apply leaves it in place.
-In that case use `kubectl replace -f -` for the config map, or `kubectl apply --server-side --force-conflicts -f -`, or edit `artifactRepository` out by hand.
+In that case use `kubectl replace -f -` for the config map, or edit `artifactRepository` out by hand.
+If you have only ever changed the config map with `kubectl apply --server-side`, `kubectl apply --server-side --force-conflicts -f -` also removes it.
 
 ## Removed features
 
