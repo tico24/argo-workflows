@@ -6,7 +6,7 @@ import './dropdown.scss';
 
 export interface DropDownProps {
     isMenu?: boolean;
-    anchor: React.JSX.Element | ((opened: boolean) => React.JSX.Element);
+    anchor: JSX.Element | ((opened: boolean) => JSX.Element);
     closeOnInsideClick?: boolean;
     children: ReactNode;
 }

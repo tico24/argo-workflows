@@ -1,8 +1,5 @@
 export SHELL:=bash
 export SHELLOPTS:=$(if $(SHELLOPTS),$(SHELLOPTS):)pipefail:errexit
-# k8s v0.35 moved ProtoMessage() behind a build tag. We need it unconditionally
-# for gogo protobuf + grpc-gateway v1 compatibility (gRPC codec requires proto.Message).
-export GOFLAGS += -tags=kubernetes_protomessage_one_more_release
 
 .PHONY: help
 help: ## Showcase the help instructions for all documented `make` commands (not an exhaustive list)
@@ -14,7 +11,17 @@ help: ## Showcase the help instructions for all documented `make` commands (not 
 # NOTE: Please ensure dependencies are synced with the flake.nix file in dev/nix/flake.nix before upgrading
 # any external dependency. There is documentation on how to do this under the Developer Guide
 
-USE_NIX := false
+USE_NIX ?= false
+
+ifeq ($(USE_NIX), true)
+GOPATH ?= .go
+endif
+
+ifndef GOPATH
+	GOPATH := $(shell go env GOPATH)
+	export GOPATH
+endif
+
 # https://stackoverflow.com/questions/4122831/disable-make-builtin-rules-and-variables-from-inside-the-make-file
 MAKEFLAGS += --no-builtin-rules
 .SUFFIXES:
@@ -29,7 +36,9 @@ GIT_REMOTE            := origin
 GIT_BRANCH            := $(shell git rev-parse --symbolic-full-name --verify --quiet --abbrev-ref HEAD)
 RELEASE_TAG           := $(shell if [[ "$(GIT_TAG)" =~ ^v[0-9]+\.[0-9]+\.[0-9]+.*$$ ]]; then echo "true"; else echo "false"; fi)
 DEV_BRANCH            := $(shell [ "$(GIT_BRANCH)" = main ] || [ `echo $(GIT_BRANCH) | cut -c -8` = release- ] || [ `echo $(GIT_BRANCH) | cut -c -4` = dev- ] || [ $(RELEASE_TAG) = true ] && echo false || echo true)
+ifneq ($(USE_NIX), true)
 SRC                   := $(GOPATH)/src/github.com/argoproj/argo-workflows
+endif
 VERSION               := latest
 # VERSION is the version to be used for files in manifests and should always be latest unless we are releasing
 # we assume HEAD means you are on a tag
@@ -62,6 +71,11 @@ E2E_WAIT_TIMEOUT      ?= 90s # timeout for wait conditions
 E2E_PARALLEL          ?= 20
 E2E_SUITE_TIMEOUT     ?= 30m
 TEST_RETRIES          ?= 2
+# extra flags passed to `go test` for the unit `test` target
+GOTEST_FLAGS          ?=
+# when set, the unit `test` target writes a coverage profile to this path (CI uploads it to codecov)
+COVERAGE_PROFILE      ?=
+COVERAGE_DIR          := dist/coverage
 JSON_TEST_OUTPUT      := test/reports/json
 # gotest function: gotest(packages, name, parameters)
 # packages: passed to gotestsum via --packages parameter
@@ -73,7 +87,7 @@ $(JSON_TEST_OUTPUT):
 define gotest
 	$(TOOL_GOTESTSUM) --rerun-fails-run-root-test --rerun-fails=$(TEST_RETRIES) --jsonfile=$(JSON_TEST_OUTPUT)/$(2).json --format=testname --packages $(1) -- $(3)
 endef
-ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins
+ALL_BUILD_TAGS        ?= api,cli,cron,executor,examples,corefunctional,functional,plugins,hotworkers
 BENCHMARK_COUNT       ?= 6
 
 # should we build the static files?
@@ -87,19 +101,14 @@ endif
 PROFILE               ?= minimal
 KUBE_NAMESPACE        ?= argo # namespace where Kubernetes resources/RBAC will be installed
 PLUGINS               ?= $(shell [ $(PROFILE) = plugins ] && echo true || echo false)
-UI                    ?= false # start the UI with HTTP
+INITLESS              ?= false # enable opt-in init-less pod layout (requires K8s image volumes — Beta in 1.33 behind a feature gate, GA in 1.36)
+ifeq ($(INITLESS),true)
+INSTALL_PROFILE       := $(PROFILE)-initless
+else
+INSTALL_PROFILE       := $(PROFILE)
+endif
 UI_SECURE             ?= false # start the UI with HTTPS
-API                   ?= $(UI) # start the Argo Server
-TASKS                 := controller
-ifeq ($(API),true)
-TASKS                 := controller server
-endif
-ifeq ($(UI_SECURE),true)
-TASKS                 := controller server ui
-endif
-ifeq ($(UI),true)
-TASKS                 := controller server ui
-endif
+API                   ?= true# deploy the Argo Server (API=false skips it)
 
 # -- SSO options
 # Need to rewrite the SSO redirect URL referenced in ConfigMaps when UI_SECURE and/or BASE_HREF is set.
@@ -119,18 +128,8 @@ override BASE_HREF := $(BASE_HREF:%/=%)/
 endif
 SSO_REDIRECT_URL   := $(SSO_REDIRECT_URL)://localhost:8080$(BASE_HREF)oauth2/callback
 
-# Which mode to run in:
-# * `local` run the workflow–controller and argo-server as single replicas on the local machine (default)
-# * `kubernetes` run the workflow-controller and argo-server on the Kubernetes cluster
-RUN_MODE              := local
 KUBECTX               := $(shell [[ "`which kubectl`" != '' ]] && kubectl config current-context || echo none)
 K3D                   := $(shell [[ "$(KUBECTX)" == "k3d-"* ]] && echo true || echo false)
-ifeq ($(PROFILE),prometheus)
-RUN_MODE              := kubernetes
-endif
-ifeq ($(PROFILE),stress)
-RUN_MODE              := kubernetes
-endif
 
 # -- controller + server + executor env vars
 LOG_LEVEL                     := debug
@@ -138,59 +137,107 @@ UPPERIO_DB_DEBUG              := 0
 DEFAULT_REQUEUE_TIME          ?= 1s # by keeping this short we speed up tests
 ALWAYS_OFFLOAD_NODE_STATUS 	  := false
 POD_STATUS_CAPTURE_FINALIZER  ?= true
+DEBUG                         ?= # run components under Delve, e.g. DEBUG=controller,server
 NAMESPACED                    := true
 MANAGED_NAMESPACE             ?= $(KUBE_NAMESPACE)
-SECURE                        := false # whether or not to start Argo in TLS mode
+SECURE                        ?= false# whether or not to start Argo in TLS mode
 AUTH_MODE                     := hybrid
 ifeq ($(PROFILE),sso)
 AUTH_MODE                     := sso
 endif
 
-ifndef $(GOPATH)
-	GOPATH:=$(shell go env GOPATH)
-	export GOPATH
-endif
-
 # Makefile managed tools
+ifeq ($(USE_NIX), true)
+TOOL_MOCKERY                := mockery
+TOOL_CONTROLLER_GEN         := controller-gen
+TOOL_GO_TO_PROTOBUF         := go-to-protobuf
+TOOL_PROTOC_GEN_GOGO        := protoc-gen-gogo
+TOOL_PROTOC_GEN_GO          := protoc-gen-go
+TOOL_PROTOC_GEN_GO_GRPC     := protoc-gen-go-grpc
+TOOL_PROTOC_GEN_GRPC_GATEWAY:= protoc-gen-grpc-gateway
+TOOL_PROTOC_GEN_OPENAPIV2   := protoc-gen-openapiv2
+TOOL_OPENAPI_GEN            := openapi-gen
+TOOL_SWAGGER                := swagger
+TOOL_GOIMPORTS              := goimports
+TOOL_GOLANGCI_LINT          := golangci-lint
+TOOL_GOTESTSUM              := gotestsum
+TOOL_BUF                    := buf
+else
 TOOL_MOCKERY                := $(GOPATH)/bin/mockery
 TOOL_CONTROLLER_GEN         := $(GOPATH)/bin/controller-gen
 TOOL_GO_TO_PROTOBUF         := $(GOPATH)/bin/go-to-protobuf
 TOOL_PROTOC_GEN_GOGO        := $(GOPATH)/bin/protoc-gen-gogo
-TOOL_PROTOC_GEN_GOGOFAST    := $(GOPATH)/bin/protoc-gen-gogofast
+TOOL_PROTOC_GEN_GO          := $(GOPATH)/bin/protoc-gen-go
+TOOL_PROTOC_GEN_GO_GRPC     := $(GOPATH)/bin/protoc-gen-go-grpc
 TOOL_PROTOC_GEN_GRPC_GATEWAY:= $(GOPATH)/bin/protoc-gen-grpc-gateway
-TOOL_PROTOC_GEN_SWAGGER     := $(GOPATH)/bin/protoc-gen-swagger
+TOOL_PROTOC_GEN_OPENAPIV2   := $(GOPATH)/bin/protoc-gen-openapiv2
 TOOL_OPENAPI_GEN            := $(GOPATH)/bin/openapi-gen
 TOOL_SWAGGER                := $(GOPATH)/bin/swagger
 TOOL_GOIMPORTS              := $(GOPATH)/bin/goimports
 TOOL_GOLANGCI_LINT          := $(GOPATH)/bin/golangci-lint
 TOOL_GOTESTSUM              := $(GOPATH)/bin/gotestsum
 TOOL_BUF                    := $(GOPATH)/bin/buf
+endif
 # Extract custom build tags for linting (excluding platform-specific ones)
-GO_BUILD_TAGS               := $(shell grep -rh '//go:build' --include='*.go' --exclude-dir=vendor . 2>/dev/null | grep -v vendor | sed 's|.*//go:build ||' | tr '&|!() ' '\n' | grep -v '^$$' | grep -vE '^(windows|darwin|linux|ignore_autogenerated)$$' | sort -u | tr '\n' ',' | sed 's/,$$//')
+# git grep, not grep -r: it skips ignored dirs (vendor/, .go/) the same way with GNU and BSD tools
+GO_BUILD_TAGS               := $(shell git grep --no-color -h --untracked '//go:build' -- '*.go' 2>/dev/null | grep -v vendor | sed 's|.*//go:build ||' | tr '&|!() ' '\n' | grep -v '^$$' | grep -vE '^(windows|darwin|linux|ignore_autogenerated)$$' | sort -u | tr '\n' ',' | sed 's/,$$//')
 TOOL_EMBEDDOC               := hack/embeddoc/embeddoc
 
 # npm bin -g will do this on later npms than we have
 NVM_BIN                     ?= $(shell npm config get prefix)/bin
-TOOL_CLANG_FORMAT           := /usr/local/bin/clang-format
-TOOL_MDSPELL                := $(NVM_BIN)/mdspell
+ifeq ($(USE_NIX), true)
+TOOL_TYPOS                  := typos
+TOOL_CSPELL                 := cspell
+TOOL_MARKDOWN_LINK_CHECK    := markdown-link-check
+TOOL_MARKDOWNLINT           := markdownlint
+TOOL_DEVCONTAINER           := devcontainer
+TOOL_PROPERDOCS             := properdocs
+else
+TOOL_TYPOS                  := $(GOPATH)/bin/typos
+TOOL_CSPELL                 := $(NVM_BIN)/cspell
 TOOL_MARKDOWN_LINK_CHECK    := $(NVM_BIN)/markdown-link-check
 TOOL_MARKDOWNLINT           := $(NVM_BIN)/markdownlint
 TOOL_DEVCONTAINER           := $(NVM_BIN)/devcontainer
-TOOL_MKDOCS_DIR             := $(HOME)/.venv/mkdocs
-TOOL_MKDOCS                 := $(TOOL_MKDOCS_DIR)/bin/mkdocs
+TOOL_PROPERDOCS_DIR         := $(HOME)/.venv/properdocs
+TOOL_PROPERDOCS             := $(TOOL_PROPERDOCS_DIR)/bin/properdocs
+endif
+
+# Spell-check tool versions. Sourced from nixpkgs under USE_NIX; pinned here for
+# the npm/binary installs below. Keep aligned with dev/nix when bumping.
+CSPELL_VERSION              := 9.7.0
+TYPOS_VERSION               := 1.47.0
+# Map `uname` output to the target triple used by typos' release tarballs.
+TYPOS_UNAME_ARCH            := $(shell uname -m)
+ifeq ($(TYPOS_UNAME_ARCH),arm64)
+TYPOS_ARCH                  := aarch64
+else
+TYPOS_ARCH                  := $(TYPOS_UNAME_ARCH)
+endif
+ifeq ($(shell uname -s),Darwin)
+TYPOS_TARGET                := $(TYPOS_ARCH)-apple-darwin
+else
+TYPOS_TARGET                := $(TYPOS_ARCH)-unknown-linux-musl
+endif
 
 .PHONY: print-variables
 print-variables: ## Print Makefile variables
 	@echo GIT_COMMIT=$(GIT_COMMIT) GIT_BRANCH=$(GIT_BRANCH) GIT_TAG=$(GIT_TAG) GIT_TREE_STATE=$(GIT_TREE_STATE) RELEASE_TAG=$(RELEASE_TAG) DEV_BRANCH=$(DEV_BRANCH) VERSION=$(VERSION)
 	@echo KUBECTX=$(KUBECTX) K3D=$(K3D) DOCKER_PUSH=$(DOCKER_PUSH) TARGET_PLATFORM=$(TARGET_PLATFORM)
-	@echo RUN_MODE=$(RUN_MODE) PROFILE=$(PROFILE) AUTH_MODE=$(AUTH_MODE) SECURE=$(SECURE) STATIC_FILES=$(STATIC_FILES) ALWAYS_OFFLOAD_NODE_STATUS=$(ALWAYS_OFFLOAD_NODE_STATUS) UPPERIO_DB_DEBUG=$(UPPERIO_DB_DEBUG) LOG_LEVEL=$(LOG_LEVEL) NAMESPACED=$(NAMESPACED) BASE_HREF=$(BASE_HREF)
+	@echo PROFILE=$(PROFILE) AUTH_MODE=$(AUTH_MODE) SECURE=$(SECURE) STATIC_FILES=$(STATIC_FILES) ALWAYS_OFFLOAD_NODE_STATUS=$(ALWAYS_OFFLOAD_NODE_STATUS) UPPERIO_DB_DEBUG=$(UPPERIO_DB_DEBUG) LOG_LEVEL=$(LOG_LEVEL) NAMESPACED=$(NAMESPACED) BASE_HREF=$(BASE_HREF) GOPATH=$(GOPATH)
 
-proto_vendor: argo-proto.yaml $(TOOL_BUF)
+ifneq ($(USE_NIX), true)
+proto_vendor: $(TOOL_BUF)
+endif
+proto_vendor: argo-proto.yaml
 	GOFLAGS="$(GOFLAGS) -mod=mod" go run hack/proto-export/*.go --out proto_vendor
 	touch proto_vendor
 
 .PHONY: proto-vendor
 proto-vendor: proto_vendor
+
+.PHONY: vendor
+vendor:
+	go mod vendor
 override LDFLAGS += \
   -X github.com/argoproj/argo-workflows/v4.version=$(VERSION) \
   -X github.com/argoproj/argo-workflows/v4.buildDate=$(BUILD_DATE) \
@@ -207,20 +254,21 @@ endif
 ifneq (,$(filter dist/argoexec dist/workflow-controller dist/argo dist/argo-% docs/cli/argo.md,$(MAKECMDGOALS)))
 HACK_PKG_FILES_AS_PKGS ?= false
 ifeq ($(HACK_PKG_FILES_AS_PKGS),false)
-	ARGOEXEC_PKG_FILES        := $(shell go list -f '{{ join .Deps "\n" }}' ./cmd/argoexec/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
-	CLI_PKG_FILES             := $(shell [ -f ui/dist/app/index.html ] || (mkdir -p ui/dist/app && touch ui/dist/app/placeholder); go list -f '{{ join .Deps "\n" }}' ./cmd/argo/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
-	CONTROLLER_PKG_FILES      := $(shell go list -f '{{ join .Deps "\n" }}' ./cmd/workflow-controller/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
+# Keep these assignments in column 0: make 3.81 doesn't end the vendor rule at the override lines above, so tab-led lines would become its recipe.
+ARGOEXEC_PKG_FILES        := $(shell go list -f '{{ join .Deps "\n" }}' ./cmd/argoexec/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
+CLI_PKG_FILES             := $(shell [ -f ui/dist/app/index.html ] || (mkdir -p ui/dist/app && touch ui/dist/app/placeholder); go list -f '{{ join .Deps "\n" }}' ./cmd/argo/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
+CONTROLLER_PKG_FILES      := $(shell go list -f '{{ join .Deps "\n" }}' ./cmd/workflow-controller/ |  grep 'argoproj/argo-workflows/v4/' | xargs go list -f '{{ range $$file := .GoFiles }}{{ print $$.ImportPath "/" $$file "\n" }}{{ end }}' | cut -c 39-)
 else
 # Building argoexec on windows cannot rebuild the openapi, we need to fall back to the old
 # behaviour where we fake dependencies and therefore don't rebuild
-	ARGOEXEC_PKG_FILES    := $(shell echo cmd/argoexec            && go list -f '{{ join .Deps "\n" }}' ./cmd/argoexec/            | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
-	CLI_PKG_FILES         := $(shell echo cmd/argo                && go list -f '{{ join .Deps "\n" }}' ./cmd/argo/                | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
-	CONTROLLER_PKG_FILES  := $(shell echo cmd/workflow-controller && go list -f '{{ join .Deps "\n" }}' ./cmd/workflow-controller/ | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
+ARGOEXEC_PKG_FILES    := $(shell echo cmd/argoexec            && go list -f '{{ join .Deps "\n" }}' ./cmd/argoexec/            | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
+CLI_PKG_FILES         := $(shell echo cmd/argo                && go list -f '{{ join .Deps "\n" }}' ./cmd/argo/                | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
+CONTROLLER_PKG_FILES  := $(shell echo cmd/workflow-controller && go list -f '{{ join .Deps "\n" }}' ./cmd/workflow-controller/ | grep 'argoproj/argo-workflows/v4/' | cut -c 39-)
 endif
 else
-	ARGOEXEC_PKG_FILES    :=
-	CLI_PKG_FILES         :=
-	CONTROLLER_PKG_FILES  :=
+ARGOEXEC_PKG_FILES    :=
+CLI_PKG_FILES         :=
+CONTROLLER_PKG_FILES  :=
 endif
 
 TYPES := $(shell find pkg/apis/workflow/v1alpha1 -type f -name '*.go' -not -name openapi_generated.go -not -name '*generated*' -not -name '*test.go')
@@ -237,27 +285,63 @@ SWAGGER_FILES := pkg/apiclient/_.primary.swagger.json \
 	pkg/apiclient/workflowarchive/workflow-archive.swagger.json \
 	pkg/apiclient/workflowtemplate/workflow-template.swagger.json \
 	pkg/apiclient/sync/sync.swagger.json
-PROTO_BINARIES := $(TOOL_PROTOC_GEN_GOGO) $(TOOL_PROTOC_GEN_GOGOFAST) $(TOOL_GOIMPORTS) $(TOOL_PROTOC_GEN_GRPC_GATEWAY) $(TOOL_PROTOC_GEN_SWAGGER) $(TOOL_CLANG_FORMAT)
-QUICK_GENERATED_DOCS := docs/metrics.md docs/tracing.md docs/database-migrations.md
+PROTO_BINARIES := $(TOOL_PROTOC_GEN_GO) $(TOOL_PROTOC_GEN_GO_GRPC) $(TOOL_GOIMPORTS) $(TOOL_PROTOC_GEN_GRPC_GATEWAY) $(TOOL_PROTOC_GEN_OPENAPIV2) $(TOOL_BUF)
+ifneq ($(USE_NIX), true)
+pkg/apiclient/%.swagger.json: $(PROTO_BINARIES)
+endif
+QUICK_GENERATED_DOCS := docs/metrics.md docs/tracing.md docs/database-migrations.md docs/variable-flow/variables.md
 GENERATED_DOCS := $(QUICK_GENERATED_DOCS) docs/fields.md docs/cli/argo.md docs/workflow-controller-configmap.md docs/go-sdk-guide.md
+
+# `go mod vendor` rewrites vendor/modules.txt on every run
+# so depend on vendor/modules.txt in places where we want it up to date
+vendor/modules.txt: go.mod go.sum
+	$(MAKE) vendor
+	@touch $@
+
+# Targets generated via $(call protoc) need a fresh vendor tree.
+# _.primary/_.secondary.swagger.json are not built via protoc, so are excluded.
+$(filter-out pkg/apiclient/_.%,$(SWAGGER_FILES)) pkg/apiclient/artifact/artifact.swagger.json: vendor/modules.txt
+
+# The Kubernetes types embedded in API messages are generated as Go types in
+# pkg/apiclient/k8sproto, which the protobuf runtime can marshal; see its doc.go.
+K8SPROTO_GO_PKG := github.com/argoproj/argo-workflows/v4/pkg/apiclient/k8sproto
+K8SPROTO_MAP    := Mk8s.io/apimachinery/pkg/apis/meta/v1/generated.proto=$(K8SPROTO_GO_PKG),Mk8s.io/api/core/v1/generated.proto=$(K8SPROTO_GO_PKG)
 
 # protoc,my.proto
 define protoc
 	# protoc $(1)
-    [ -e ./vendor ] || go mod vendor
     [ -e ./proto_vendor ] || $(MAKE) proto-vendor
     mkdir -p github.com/argoproj
     [ -e github.com/argoproj/argo-workflows ] || ln -s ../.. github.com/argoproj/argo-workflows
     [ -e v4 ] || ln -s . v4
+    # require_unimplemented_servers=false: production server structs implement
+    # the full service interface explicitly instead of embedding
+    # UnimplementedXServer, so adding an RPC is a deliberate compile break
+    # rather than a silent 501. (Test fakes may still embed the stub.)
     protoc \
       -I /usr/local/include \
       -I $(CURDIR) \
       -I $(CURDIR)/proto_vendor \
-      --gogofast_out=plugins=grpc:$(GOPATH)/src \
-      --grpc-gateway_out=logtostderr=true:$(GOPATH)/src \
-      --swagger_out=logtostderr=true,fqn_for_swagger_name=true:. \
+      --go_out=paths=source_relative,$(K8SPROTO_MAP):. \
+      --go-grpc_out=require_unimplemented_servers=false,paths=source_relative:. \
+      --grpc-gateway_out=paths=source_relative:. \
+      --openapiv2_out=openapi_naming_strategy=fqn:. \
       $(1)
-    perl -i -pe 's|argoproj/argo-workflows/(?!v4/)|argoproj/argo-workflows/v4/|g' `echo "$(1)" | sed 's/proto/pb.go/g'`
+    # Bridge gogo-generated v1alpha1 types (which lack ProtoReflect) to the
+    # proto.Message return type grpc-gateway v2 requires. gateway.MessageV2Of also
+    # preserves the encoding/json wire format of the original message — a bare
+    # protoadapt wrapper has no exported fields and would serialize as {}.
+    # The guards fail this rule loudly if a grpc-gateway upgrade changes the
+    # generated code: every unary return must be wrapped (none left unwrapped),
+    # and goimports keeps the injected import gofmt-clean.
+    gw=`echo "$(1)" | sed 's/\.proto$$/.pb.gw.go/'` && \
+      [ -f $$gw ] || { echo "$$gw was not generated — did the proto lose its google.api.http annotations?" >&2; exit 1; } && \
+      perl -i -pe 's/return msg, metadata, err/return gateway.MessageV2Of(msg), metadata, err/g' $$gw && \
+      grep -q 'gateway\.MessageV2Of(msg)' $$gw && \
+      ! grep -q 'return msg, metadata, err' $$gw && \
+      perl -i -pe 's|"google.golang.org/protobuf/proto"|"google.golang.org/protobuf/proto"\n\t"github.com/argoproj/argo-workflows/v4/util/grpc/gateway"|' $$gw && \
+      grep -q 'util/grpc/gateway' $$gw && \
+      $(TOOL_GOIMPORTS) -w $$gw
     rm -rf github.com v4
 endef
 
@@ -269,7 +353,7 @@ cli: dist/argo ## Build the CLI
 ui/dist/app/index.html: $(shell find ui/src -type f && find ui -maxdepth 1 -type f)
 ifeq ($(STATIC_FILES),true)
 	# `yarn install` is fast (~2s), so you can call it safely.
-	JOBS=max yarn --cwd ui install
+	JOBS=max sh hack/retry-download.sh yarn --cwd ui install
 	# `yarn build` is slow, so we guard it with a up-to-date check.
 	JOBS=max yarn --cwd ui build
 else
@@ -289,16 +373,16 @@ dist/argo-windows-amd64: GOARGS = GOOS=windows GOARCH=amd64
 dist/argo-windows-%.gz: dist/argo-windows-%
 	gzip --force --keep dist/argo-windows-$*.exe
 
-dist/argo-windows-%: ui/dist/app/index.html $(CLI_PKG_FILES) go.sum
+dist/argo-windows-%: ui/dist/app/index.html $(CLI_PKG_FILES) vendor/modules.txt
 	CGO_ENABLED=0 $(GOARGS) go build -v -gcflags '${GCFLAGS}' -ldflags '${LDFLAGS} -extldflags -static' -o $@.exe ./cmd/argo
 
 dist/argo-%.gz: dist/argo-%
 	gzip --force --keep dist/argo-$*
 
-dist/argo-%: ui/dist/app/index.html $(CLI_PKG_FILES) go.sum
+dist/argo-%: ui/dist/app/index.html $(CLI_PKG_FILES) vendor/modules.txt
 	CGO_ENABLED=0 $(GOARGS) go build -v -gcflags '${GCFLAGS}' -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/argo
 
-dist/argo: ui/dist/app/index.html $(CLI_PKG_FILES) go.sum
+dist/argo: ui/dist/app/index.html $(CLI_PKG_FILES) vendor/modules.txt
 ifeq ($(shell uname -s),Darwin)
 	# if local, then build fast: use CGO and dynamic-linking
 	go build -v -gcflags '${GCFLAGS}' -ldflags '${LDFLAGS}' -o $@ ./cmd/argo
@@ -316,7 +400,7 @@ clis: dist/argo-linux-amd64.gz dist/argo-linux-arm64.gz dist/argo-linux-ppc64le.
 .PHONY: controller
 controller: dist/workflow-controller ## Build the workflow controller
 
-dist/workflow-controller: $(CONTROLLER_PKG_FILES) go.sum
+dist/workflow-controller: $(CONTROLLER_PKG_FILES) vendor/modules.txt
 ifeq ($(shell uname -s),Darwin)
 	# if local, then build fast: use CGO and dynamic-linking
 	go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS}' -o $@ ./cmd/workflow-controller
@@ -328,7 +412,7 @@ workflow-controller-image:
 
 # argoexec
 
-dist/argoexec: $(ARGOEXEC_PKG_FILES) go.sum
+dist/argoexec: $(ARGOEXEC_PKG_FILES) vendor/modules.txt
 ifeq ($(shell uname -s),Darwin)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -gcflags '${GCFLAGS}' -v -ldflags '${LDFLAGS} -extldflags -static' -o $@ ./cmd/argoexec
 else
@@ -337,6 +421,7 @@ endif
 
 argoexec-image: ## Build the executor image
 argoexec-nonroot-image:
+argo-workflows-crdinstaller-image: ## Build the CRD installer image
 
 %-image:
 	[ ! -e dist/$* ] || mv dist/$* .
@@ -356,7 +441,11 @@ argoexec-nonroot-image:
 		--load \
 		.; \
 	[ ! -e $* ] || mv $* dist/; \
-	docker run --rm -t $$image_name version; \
+	if [ "$*" = "argo-workflows-crdinstaller" ]; then \
+		docker run --rm -t $$image_name version --client; \
+	else \
+		docker run --rm -t $$image_name version; \
+	fi; \
 	if [ $(K3D) = true ]; then \
 		k3d image import -c $(K3D_CLUSTER_NAME) $$image_name; \
 	fi; \
@@ -365,20 +454,29 @@ argoexec-nonroot-image:
 	fi
 
 .PHONY: codegen
-codegen: types swagger manifests $(TOOL_MOCKERY) $(TOOL_BUF) $(GENERATED_DOCS) ## Generate code via `go generate`, as well as SDKs
+ifneq ($(USE_NIX), true)
+codegen: $(TOOL_MOCKERY) $(TOOL_BUF)
+endif
+codegen: types swagger manifests $(GENERATED_DOCS) vendor/modules.txt ## Generate code via `go generate`, as well as SDKs
 	go generate ./...
-	$(TOOL_MOCKERY) --config .mockery.yaml
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_MOCKERY) --config .mockery.yaml
 	make --directory sdks/java USE_NIX=$(USE_NIX) generate
 
 .PHONY: check-pwd
 check-pwd:
-
+ifneq ($(USE_NIX), true)
 ifneq ($(SRC),$(PWD))
 	@echo "⚠️ Code generation will not work if code in not checked out into $(SRC)" >&2
 endif
+endif
 
 .PHONY: types
-types: check-pwd pkg/apis/workflow/v1alpha1/generated.proto pkg/apis/workflow/v1alpha1/openapi_generated.go pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go
+types: check-pwd pkg/apiclient/k8sproto/zz_generated.k8sproto.go pkg/apis/workflow/v1alpha1/generated.proto pkg/apis/workflow/v1alpha1/openapi_generated.go pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go
+
+# The wrappers mirror the vendored Kubernetes types, so regenerate them before
+# anything compiles pkg/apiclient against new k8s.io/* versions.
+pkg/apiclient/k8sproto/zz_generated.k8sproto.go: hack/k8sprotogen/main.go vendor/modules.txt
+	cd pkg/apiclient/k8sproto && go generate .
 
 .PHONY: swagger
 swagger: \
@@ -398,45 +496,60 @@ swagger: \
 	api/jsonschema/schema.json
 
 
+# Generated code must be what the go.mod toolchain produces, not whatever Go the host
+# has: Go releases change compress/flate output (embedded in every .pb.go descriptor)
+# and stdlib type aliases (encoding/json.RawMessage became jsontext.Value in Go 1.27,
+# which deepcopy-gen resolves). Build and run the affected codegen tools with it.
+GOMOD_TOOLCHAIN := go$(shell sed -n 's/^go //p' go.mod)
+
 $(TOOL_MOCKERY): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	GOTOOLCHAIN=go1.26.1 go install github.com/vektra/mockery/v3@v3.5.1
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/vektra/mockery/v3@v3.8.1
 endif
 $(TOOL_CONTROLLER_GEN): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.18.0
+	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.23.0
 endif
 $(TOOL_GO_TO_PROTOBUF): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install k8s.io/code-generator/cmd/go-to-protobuf@v0.35.1
+	go install k8s.io/code-generator/cmd/go-to-protobuf@v0.37.2
 endif
+# go-to-protobuf shells out to `protoc --gogo_out`, so protoc-gen-gogo is still
+# required to generate the (gogo-based) pkg/apis/workflow/v1alpha1 types, even
+# though pkg/apiclient codegen no longer uses gogo. gogo/protobuf is archived;
+# this pin is final.
 $(TOOL_PROTOC_GEN_GOGO): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install github.com/gogo/protobuf/protoc-gen-gogo@v1.3.2
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/gogo/protobuf/protoc-gen-gogo@v1.3.2
 endif
-$(TOOL_PROTOC_GEN_GOGOFAST): Makefile
+$(TOOL_PROTOC_GEN_GO): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install github.com/gogo/protobuf/protoc-gen-gogofast@v1.3.2
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+endif
+$(TOOL_PROTOC_GEN_GO_GRPC): Makefile
+# update this in Nix when upgrading it here
+ifneq ($(USE_NIX), true)
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
 endif
 $(TOOL_PROTOC_GEN_GRPC_GATEWAY): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install github.com/grpc-ecosystem/grpc-gateway/protoc-gen-grpc-gateway@v1.16.0
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-grpc-gateway@v2.34.0
 endif
-$(TOOL_PROTOC_GEN_SWAGGER): Makefile
+$(TOOL_PROTOC_GEN_OPENAPIV2): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install github.com/grpc-ecosystem/grpc-gateway/protoc-gen-swagger@v1.16.0
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2@v2.34.0
 endif
 $(TOOL_OPENAPI_GEN): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	go install k8s.io/kube-openapi/cmd/openapi-gen@v0.0.0-20220124234850-424119656bbf
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) go install k8s.io/kube-openapi/cmd/openapi-gen@v0.0.0-20260821135717-be32def86098
 endif
 $(TOOL_SWAGGER): Makefile
 # update this in Nix when upgrading it here
@@ -462,79 +575,70 @@ endif
 $(TOOL_EMBEDDOC): hack/embeddoc/main.go hack/embeddoc/go.mod
 	cd hack/embeddoc && go build -o embeddoc .
 
-$(TOOL_CLANG_FORMAT):
-ifeq (, $(shell which clang-format))
-ifeq ($(shell uname),Darwin)
-	brew install clang-format
-else
-	sudo apt update
-	sudo apt install -y clang-format
-endif
-endif
-
 # go-to-protobuf fails with mysterious errors on code that doesn't compile
-pkg/apis/workflow/v1alpha1/generated.proto: $(TOOL_GO_TO_PROTOBUF) $(PROTO_BINARIES) $(TYPES) proto-vendor
+ifneq ($(USE_NIX), true)
+pkg/apis/workflow/v1alpha1/generated.proto: $(TOOL_GO_TO_PROTOBUF) $(TOOL_PROTOC_GEN_GOGO) $(PROTO_BINARIES)
+endif
+pkg/apis/workflow/v1alpha1/generated.proto: $(TYPES) proto-vendor vendor/modules.txt hack/gen-protomessage.sh
 	# These files are generated on a v4/ folder by the tool. Link them to the root folder
 	mkdir -p github.com/argoproj
 	[ -e github.com/argoproj/argo-workflows ] || ln -s ../.. github.com/argoproj/argo-workflows
 	[ -e v4 ] || ln -s . v4
 	# Format proto files. Formatting changes generated code, so we do it here, rather that at lint time.
-	# Why clang-format? Google uses it.
 	@echo "*** This will fail if your code has compilation errors, without reporting those as the cause."
 	@echo "*** So fix them first."
-	find pkg/apiclient -name '*.proto'|xargs clang-format -i
-	[ -e ./vendor ] || go mod vendor
+	$(TOOL_BUF) format -w pkg/apiclient
 	GOFLAGS="$(GOFLAGS) -mod=vendor" $(TOOL_GO_TO_PROTOBUF) \
 		--go-header-file=$(CURDIR)/hack/custom-boilerplate.go.txt \
 		--packages=github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
 		--apimachinery-packages=+k8s.io/apimachinery/pkg/util/intstr,+k8s.io/apimachinery/pkg/api/resource,+k8s.io/apimachinery/pkg/runtime/schema,+k8s.io/apimachinery/pkg/runtime,+k8s.io/apimachinery/pkg/apis/meta/v1,+k8s.io/api/core/v1,+k8s.io/api/policy/v1 \
 		--proto-import $(CURDIR) \
 		--proto-import $(CURDIR)/proto_vendor
-	# go-to-protobuf v0.35 puts ProtoMessage() methods in generated.protomessage.pb.go
-	# behind a build tag. Strip it so codegen tools (mockery, etc.) can compile without
-	# requiring the tag. Runtime builds use GOFLAGS for k8s vendor types instead.
-	perl -i -ne 'print unless /kubernetes_protomessage_one_more_release/' pkg/apis/workflow/v1alpha1/generated.protomessage.pb.go
+	# The API needs ProtoMessage() on these types, which go-to-protobuf doesn't write.
+	./hack/gen-protomessage.sh pkg/apis/workflow/v1alpha1/generated.proto pkg/apis/workflow/v1alpha1/generated.protomessage.pb.go
 	# Delete the link and created k8s.io directory
 	rm -rf github.com v4 k8s.io
 	# Restore vendor if go-to-protobuf deleted files
-	go mod vendor
+	$(MAKE) vendor
 	touch $@
 
 # this target will also create a .pb.go and a .pb.gw.go file, but in Make 3 we cannot use _grouped target_, instead we must choose
 # on file to represent all of them
-pkg/apiclient/clusterworkflowtemplate/cluster-workflow-template.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/clusterworkflowtemplate/cluster-workflow-template.proto
+pkg/apiclient/clusterworkflowtemplate/cluster-workflow-template.swagger.json: $(TYPES) pkg/apiclient/clusterworkflowtemplate/cluster-workflow-template.proto
 	$(call protoc,pkg/apiclient/clusterworkflowtemplate/cluster-workflow-template.proto)
 
-pkg/apiclient/cronworkflow/cron-workflow.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/cronworkflow/cron-workflow.proto
+pkg/apiclient/cronworkflow/cron-workflow.swagger.json: $(TYPES) pkg/apiclient/cronworkflow/cron-workflow.proto
 	$(call protoc,pkg/apiclient/cronworkflow/cron-workflow.proto)
 
-pkg/apiclient/event/event.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/event/event.proto
+pkg/apiclient/event/event.swagger.json: $(TYPES) pkg/apiclient/event/event.proto
 	$(call protoc,pkg/apiclient/event/event.proto)
 
-pkg/apiclient/eventsource/eventsource.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/eventsource/eventsource.proto
+pkg/apiclient/eventsource/eventsource.swagger.json: $(TYPES) pkg/apiclient/eventsource/eventsource.proto
 	$(call protoc,pkg/apiclient/eventsource/eventsource.proto)
 
-pkg/apiclient/info/info.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/info/info.proto
+pkg/apiclient/info/info.swagger.json: $(TYPES) pkg/apiclient/info/info.proto
 	$(call protoc,pkg/apiclient/info/info.proto)
 
-pkg/apiclient/sensor/sensor.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/sensor/sensor.proto
+pkg/apiclient/sensor/sensor.swagger.json: $(TYPES) pkg/apiclient/sensor/sensor.proto
 	$(call protoc,pkg/apiclient/sensor/sensor.proto)
 
-pkg/apiclient/workflow/workflow.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/workflow/workflow.proto
+pkg/apiclient/workflow/workflow.swagger.json: $(TYPES) pkg/apiclient/workflow/workflow.proto
 	$(call protoc,pkg/apiclient/workflow/workflow.proto)
-	perl -i -pe 's/return resp\.Recv\(\) \}, mux\.GetForwardResponseOptions\(\)\.\.\.\)/return wrapEventAsProtoMessage(resp.Recv()) }, mux.GetForwardResponseOptions()...)/ if /forward_WorkflowService_WatchEvents_0/' pkg/apiclient/workflow/workflow.pb.gw.go
 
-pkg/apiclient/workflowarchive/workflow-archive.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/workflowarchive/workflow-archive.proto
+pkg/apiclient/workflowarchive/workflow-archive.swagger.json: $(TYPES) pkg/apiclient/workflowarchive/workflow-archive.proto
 	$(call protoc,pkg/apiclient/workflowarchive/workflow-archive.proto)
 
-pkg/apiclient/workflowtemplate/workflow-template.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/workflowtemplate/workflow-template.proto
+pkg/apiclient/workflowtemplate/workflow-template.swagger.json: $(TYPES) pkg/apiclient/workflowtemplate/workflow-template.proto
 	$(call protoc,pkg/apiclient/workflowtemplate/workflow-template.proto)
 
-pkg/apiclient/sync/sync.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/sync/sync.proto
+pkg/apiclient/sync/sync.swagger.json: $(TYPES) pkg/apiclient/sync/sync.proto
 	$(call protoc,pkg/apiclient/sync/sync.proto)
 
 # generate other files for other CRDs
-manifests/base/crds/full/argoproj.io_workflows.yaml: $(TOOL_CONTROLLER_GEN) $(TYPES) ./hack/manifests/crdgen.sh ./hack/manifests/crds.go
+ifneq ($(USE_NIX), true)
+manifests/base/crds/full/argoproj.io_workflows.yaml: $(TOOL_CONTROLLER_GEN)
+endif
+manifests/base/crds/full/argoproj.io_workflows.yaml: $(TYPES) ./hack/manifests/crdgen.sh ./hack/manifests/crds.go
 	./hack/manifests/crdgen.sh
 
 .PHONY: manifests
@@ -586,20 +690,40 @@ dist/manifests/%: manifests/%
 manifests-validate:
 	kubectl apply --server-side --validate=strict --dry-run=server -f 'manifests/*.yaml'
 
+# Keep this version in step with `version:` in .custom-gcl.yml.
 $(TOOL_GOLANGCI_LINT): Makefile
-	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b `go env GOPATH`/bin v2.11.3
+	curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/v2.15.0/install.sh | sh -s -- -b `go env GOPATH`/bin v2.15.0
+
+# golangci-lint with the module plugins in .custom-gcl.yml (gohawk) compiled in.
+# It must be built with the go.mod toolchain, as golangci-lint refuses to lint
+# code targeting a newer Go than it was built with; the toolchain is in the name
+# so a go.mod bump triggers a rebuild.
+TOOL_CUSTOM_GCL := dist/custom-gcl-$(GOMOD_TOOLCHAIN)
+ifneq ($(USE_NIX), true)
+$(TOOL_CUSTOM_GCL): $(TOOL_GOLANGCI_LINT)
+endif
+$(TOOL_CUSTOM_GCL): .custom-gcl.yml
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_GOLANGCI_LINT) custom --destination dist --name $(notdir $@)
 
 .PHONY: lint lint-go lint-ui
 lint: lint-go lint-ui features-validate ## Lint the project
-lint-go: $(TOOL_GOLANGCI_LINT) ui/dist/app/index.html
-	# If you're using `woc.wf.Spec` or `woc.execWf.Status` your code probably won't work with WorkflowTemplate.
-	# * Change `woc.wf.Spec` to `woc.execWf.Spec`.
-	# * Change `woc.execWf.Status` to `woc.wf.Status`.
-	@awk '(/woc.wf.Spec/ || /woc.execWf.Status/) && !/not-woc-misuse/ {print FILENAME ":" FNR "\t" $0 ; exit 1}' $(shell find workflow/controller -type f -name '*.go' -not -name '*test*')
+ifneq ($(USE_NIX), true)
+# golangci-lint loads packages in implicit vendor mode, so the vendor tree must
+# be fresh. Skipped under Nix, which deletes vendor/ in the recipe below.
+lint-go: vendor/modules.txt
+endif
+lint-go: $(TOOL_CUSTOM_GCL) ui/dist/app/index.html
+ifeq ($(USE_NIX), true)
+	rm -Rf v3 vendor
+endif
 	# Tidy Go modules
 	go mod tidy
+ifneq ($(USE_NIX), true)
+	# Re-vendor if tidy changed go.mod or go.sum, so the lint below sees a consistent tree
+	[ vendor/modules.txt -nt go.mod ] && [ vendor/modules.txt -nt go.sum ] || $(MAKE) vendor
+endif
 	# Lint Go files (with auto-discovered build tags)
-	$(TOOL_GOLANGCI_LINT) run --fix --verbose --build-tags="$(GO_BUILD_TAGS)"
+	GOTOOLCHAIN=$(GOMOD_TOOLCHAIN) $(TOOL_CUSTOM_GCL) run --fix --verbose --build-tags="$(GO_BUILD_TAGS)"
 
 lint-ui: ui/dist/app/index.html
 	# Lint the UI
@@ -609,10 +733,37 @@ lint-ui: ui/dist/app/index.html
 
 # for local we have a faster target that prints to stdout, does not use json, and can cache because it has no coverage
 .PHONY: test
-test: ui/dist/app/index.html $(TOOL_GOTESTSUM) $(TOOL_BUF) $(JSON_TEST_OUTPUT) ## Run tests
-	go mod vendor
+ifneq ($(USE_NIX), true)
+test: $(TOOL_GOTESTSUM) $(TOOL_BUF)
+endif
+test: ui/dist/app/index.html $(JSON_TEST_OUTPUT) ## Run tests
+ifneq ($(USE_NIX), true)
+	$(MAKE) vendor
 	go build -mod=vendor ./...
-	env KUBECONFIG=/dev/null $(call gotest,./...,unit,-p 20)
+else
+	go build ./...
+endif
+ifeq ($(COVERAGE_PROFILE),)
+	env KUBECONFIG=/dev/null $(call gotest,./...,unit,-p 20 $(GOTEST_FLAGS))
+else
+	# Coverage goes to a directory, not -coverprofile: gotestsum reruns a failed
+	# test with the same arguments, and a rerun would overwrite the profile with
+	# just that test's coverage. Every run adds its counters to the directory.
+	# -coverpkg counts a package's code wherever a test runs it, not only in that
+	# package's own tests. Generated clients and the e2e suite are left out.
+	rm -rf $(COVERAGE_DIR) && mkdir -p $(COVERAGE_DIR)
+	go list ./... | grep -v -E '/pkg/client/|/test/e2e' | sort > $(COVERAGE_DIR)/packages.txt
+	env KUBECONFIG=/dev/null $(call gotest,./...,unit,-p 20 -covermode=atomic -coverpkg=$$(paste -sd, $(COVERAGE_DIR)/packages.txt) $(GOTEST_FLAGS) -args -test.gocoverdir=$(CURDIR)/$(COVERAGE_DIR))
+	go tool covdata textfmt -i=$(COVERAGE_DIR) -o $(COVERAGE_PROFILE)
+	# Packages no test imports (mostly mains, e.g. cmd/argo) have no counts in
+	# the directory; report them at 0% so they still count as uncovered.
+	# With no packages, go test would test the current directory, so skip it.
+	pkgs=$$(go tool covdata pkglist -i=$(COVERAGE_DIR) | sort | comm -13 - $(COVERAGE_DIR)/packages.txt); \
+	if [ -n "$$pkgs" ]; then \
+		go test -covermode=atomic -coverprofile=$(COVERAGE_DIR)/untested.out $$pkgs > /dev/null && \
+		tail -n +2 $(COVERAGE_DIR)/untested.out >> $(COVERAGE_PROFILE); \
+	fi
+endif
 	# marker file, based on it's modification time, we know how long ago this target was run
 	@mkdir -p dist
 	touch dist/test
@@ -621,8 +772,8 @@ test: ui/dist/app/index.html $(TOOL_GOTESTSUM) $(TOOL_BUF) $(JSON_TEST_OUTPUT) #
 install: githooks ## Install Argo to the current Kubernetes cluster
 	kubectl get ns $(KUBE_NAMESPACE) || kubectl create ns $(KUBE_NAMESPACE)
 	kubectl config set-context --current --namespace=$(KUBE_NAMESPACE)
-	@echo "installing PROFILE=$(PROFILE)"
-	kubectl kustomize --load-restrictor=LoadRestrictionsNone test/e2e/manifests/$(PROFILE) \
+	@echo "installing PROFILE=$(PROFILE) INITLESS=$(INITLESS) (manifests=$(INSTALL_PROFILE))"
+	kubectl kustomize --load-restrictor=LoadRestrictionsNone test/e2e/manifests/$(INSTALL_PROFILE) \
 		| sed 's|quay.io/argoproj/|$(IMAGE_NAMESPACE)/|' \
 		| sed 's/namespace: argo/namespace: $(KUBE_NAMESPACE)/' \
 		| sed 's|http://localhost:8080/oauth2/callback|$(SSO_REDIRECT_URL)|' \
@@ -667,50 +818,58 @@ dist/argosay:
 	mkdir -p dist
 	cp test/e2e/images/argosay/v2/argosay dist/
 
-.PHONY: kit
-kit: Makefile
-	go install github.com/kitproj/kit@v0.1.79
+# renovate: datasource=github-releases depName=tilt-dev/tilt
+TILT_VERSION          ?= 0.37.3
+
+.PHONY: tilt
+tilt: ## Install the pinned Tilt to $(GOPATH)/bin if not already present
+	@if tilt version 2>/dev/null | grep -q "v$(TILT_VERSION)," ; then \
+		echo "tilt v$(TILT_VERSION) already installed" ; \
+	else \
+		os=$$(uname -s | tr 'A-Z' 'a-z') ; [ "$$os" = darwin ] && os=mac ; \
+		arch=$$(uname -m) ; [ "$$arch" = aarch64 ] && arch=arm64 ; \
+		dir=$$(go env GOPATH)/bin ; mkdir -p "$$dir" ; \
+		echo "installing tilt v$(TILT_VERSION) to $$dir" ; \
+		: "tilt can't be go installed (its go.mod has replace directives), so it" ; \
+		: "comes from GitHub's release CDN. CI builds it once (the e2e-tools job)" ; \
+		: "and shares it across the matrix, rather than fetching it in 14 parallel" ; \
+		: "jobs (which throttles the CDN) — so no download retries are needed." ; \
+		: "Download to a temp file so a truncated download fails tar cleanly." ; \
+		tmp=$$(mktemp) ; \
+		curl -fsSL "https://github.com/tilt-dev/tilt/releases/download/v$(TILT_VERSION)/tilt.$(TILT_VERSION).$$os.$$arch.tar.gz" -o "$$tmp" \
+			&& tar -xzf "$$tmp" -C "$$dir" tilt && rm -f "$$tmp" ; \
+	fi
+
+.PHONY: k3d
+k3d: ## Install the pinned k3d to $(GOPATH)/bin if not already present
+	@. hack/k8s-versions.sh && if k3d version 2>/dev/null | grep -q "k3d version v$${K3D_VERSION}" ; then \
+		echo "k3d v$${K3D_VERSION} already installed" ; \
+	else \
+		echo "installing k3d v$${K3D_VERSION}" ; \
+		: "go install pulls from the module proxy (proxy.golang.org), which is" ; \
+		: "far more reliable under CI load than GitHub's release-asset CDN. The" ; \
+		: "ldflags stamp the version k3d reports and uses to tag its helper image" ; \
+		go install -ldflags "-X github.com/k3d-io/k3d/v5/version.Version=v$${K3D_VERSION}" \
+			github.com/k3d-io/k3d/v5@v$${K3D_VERSION} ; \
+	fi
+
+.PHONY: k3d-up
+k3d-up: ## Create the k3d cluster used by Tilt
+	K3D_CLUSTER_NAME=$(K3D_CLUSTER_NAME) ./hack/tilt/k3d-up.sh
+
+.PHONY: k3d-down
+k3d-down: ## Delete the k3d cluster used by Tilt
+	K3D_CLUSTER_NAME=$(K3D_CLUSTER_NAME) ./hack/tilt/k3d-down.sh
 
 .PHONY: start
-ifeq ($(RUN_MODE),local)
-start: print-variables kit ## Start the Argo server
-else
-start: print-variables install kit
-endif
-	@echo "starting STATIC_FILES=$(STATIC_FILES) (DEV_BRANCH=$(DEV_BRANCH), GIT_BRANCH=$(GIT_BRANCH)), AUTH_MODE=$(AUTH_MODE), RUN_MODE=$(RUN_MODE), MANAGED_NAMESPACE=$(MANAGED_NAMESPACE)"
-ifneq ($(API),true)
-	@echo "⚠️️  not starting API. If you want to test the API, use 'make start API=true' to start it"
-endif
-ifneq ($(UI),true)
-	@echo "⚠️  not starting UI. If you want to test the UI, run 'make start UI=true' to start it"
-endif
-ifneq ($(PLUGINS),true)
-	@echo "⚠️  not starting plugins. If you want to test plugins, run 'make start PROFILE=plugins' to start it"
-endif
-	# Check dex, minio, postgres and mysql are in hosts file
-ifeq ($(AUTH_MODE),sso)
-	grep '127.0.0.1.*dex' /etc/hosts
-endif
-	grep '127.0.0.1.*azurite' /etc/hosts
-	grep '127.0.0.1.*minio' /etc/hosts
-	grep '127.0.0.1.*postgres' /etc/hosts
-	grep '127.0.0.1.*mysql' /etc/hosts
-ifeq ($(RUN_MODE),local)
-	env DEFAULT_REQUEUE_TIME=$(DEFAULT_REQUEUE_TIME) ARGO_SECURE=$(SECURE) ALWAYS_OFFLOAD_NODE_STATUS=$(ALWAYS_OFFLOAD_NODE_STATUS) ARGO_LOGLEVEL=$(LOG_LEVEL) UPPERIO_DB_DEBUG=$(UPPERIO_DB_DEBUG) ARGO_AUTH_MODE=$(AUTH_MODE) ARGO_NAMESPACED=$(NAMESPACED) ARGO_NAMESPACE=$(KUBE_NAMESPACE) ARGO_MANAGED_NAMESPACE=$(MANAGED_NAMESPACE) ARGO_EXECUTOR_PLUGINS=$(PLUGINS) ARGO_POD_STATUS_CAPTURE_FINALIZER=$(POD_STATUS_CAPTURE_FINALIZER) ARGO_UI_SECURE=$(UI_SECURE) ARGO_BASE_HREF=$(BASE_HREF) PROFILE=$(PROFILE) kit $(TASKS)
-endif
-
-.PHONY: wait
-wait:
-	# Wait for workflow controller
-	until lsof -i :9090 > /dev/null ; do sleep 10s ; done
-ifeq ($(API),true)
-	# Wait for Argo Server
-	until lsof -i :2746 > /dev/null ; do sleep 10s ; done
-endif
-ifeq ($(PROFILE),mysql)
-	# Wait for MySQL
-	until (: < /dev/tcp/localhost/3306) ; do sleep 10s ; done
-endif
+start: tilt k3d-up ## Start the dev stack in-cluster via Tilt
+	# --host=0.0.0.0 binds the Tilt web UI to all interfaces so it is reachable
+	# via the container IP in a devcontainer (the devcontainer CLI doesn't
+	# forward ports). The argo server/UI/metrics forwards bind 0.0.0.0 too.
+	tilt up --host=0.0.0.0 -- --profile=$(PROFILE) --auth-mode=$(AUTH_MODE) \
+		--secure=$(SECURE) --api=$(API) --initless=$(INITLESS) --base-href=$(BASE_HREF) \
+		--pod-status-capture-finalizer=$(POD_STATUS_CAPTURE_FINALIZER) \
+		$(if $(DEBUG),--debug=$(DEBUG))
 
 .PHONY: postgres-cli
 postgres-cli:
@@ -733,17 +892,29 @@ mysql-dump:
 
 test-cli: ./dist/argo
 
-test-%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT)
-	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) --tags $*)
+# The hot workers suite retries a workflow with the CLI.
+test-hotworkers: ./dist/argo
+
+test-%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
+	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) E2E_INITLESS=$(INITLESS) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) --tags $*)
 
 .PHONY: test-%-sdk
 test-%-sdk:
 	make --directory sdks/$* install test -B
 
-Test%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT)
-	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) -count 1 --tags $(ALL_BUILD_TAGS) -parallel $(E2E_PARALLEL) -run='.*/$*')
+# UI browser e2e tests (Playwright). Requires a running dev stack (`make start`),
+# which serves the UI on http://localhost:8080. Override the target with
+# ARGO_UI_BASE_URL (e.g. CI points at the in-cluster server on :2746).
+# Explicit target so it is not captured by the `test-%` Go e2e pattern rule above.
+.PHONY: test-ui-e2e
+test-ui-e2e:
+	sh hack/retry-download.sh yarn --cwd ui install
+	yarn --cwd ui e2e
 
-Benchmark%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT)
+Test%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
+	E2E_WAIT_TIMEOUT=$(E2E_WAIT_TIMEOUT) E2E_INITLESS=$(INITLESS) $(call gotest,./test/e2e,$@,-timeout $(E2E_SUITE_TIMEOUT) -count 1 --tags $(ALL_BUILD_TAGS) -parallel $(E2E_PARALLEL) -run='.*/$*')
+
+Benchmark%: $(TOOL_GOTESTSUM) $(JSON_TEST_OUTPUT) vendor/modules.txt
 	$(call gotest,./test/e2e,$@,--tags $(ALL_BUILD_TAGS) -run='$@' -benchmem -count=$(BENCHMARK_COUNT) -bench .)
 
 # clean
@@ -757,36 +928,46 @@ clean: ## Clean the directory of build files
 # Telemetry Go files generated via go generate, run as part of codegen.
 TELEMETRY_BUILDER := $(shell find util/telemetry/builder -type f -name '*.go')
 
-docs/metrics.md: $(TELEMETRY_BUILDER) util/telemetry/builder/values.yaml
+docs/metrics.md: $(TELEMETRY_BUILDER) util/telemetry/builder/values.yaml vendor/modules.txt
 	@echo Rebuilding $@
 	go run ./util/telemetry/builder --metricsDocs $@
 
-docs/tracing.md: $(TELEMETRY_BUILDER) util/telemetry/builder/values.yaml
+docs/tracing.md: $(TELEMETRY_BUILDER) util/telemetry/builder/values.yaml vendor/modules.txt
 	@echo Rebuilding $@
 	go run ./util/telemetry/builder --tracingDocs $@
 
 docs/database-migrations.md: persist/sqldb/migrate.go util/sync/db/migrate.go hack/docs/migrations/main.go
 	GOFLAGS="$(GOFLAGS) -mod=mod" go run ./hack/docs/migrations
 
+docs/variable-flow/variables.md: $(wildcard util/variables/*.go) $(wildcard util/variables/keys/*.go) vendor/modules.txt
+	@echo Rebuilding $@
+	go test -run TestGenerateMarkdown -count=1 ./util/variables/ -args -write
+
 # swagger
-pkg/apis/workflow/v1alpha1/openapi_generated.go: $(TOOL_OPENAPI_GEN) $(TYPES)
-	# These files are generated on a v4/ folder by the tool. Link them to the root folder
-	[ -e ./v4 ] || ln -s . v4
+ifneq ($(USE_NIX), true)
+pkg/apis/workflow/v1alpha1/openapi_generated.go: $(TOOL_OPENAPI_GEN)
+endif
+pkg/apis/workflow/v1alpha1/openapi_generated.go: $(TYPES) vendor/modules.txt
 	$(TOOL_OPENAPI_GEN) \
 	  --go-header-file ./hack/custom-boilerplate.go.txt \
-	  --input-dirs github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
-	  --output-package github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
-	  --report-filename pkg/apis/api-rules/violation_exceptions.list
+	  --output-dir pkg/apis/workflow/v1alpha1 \
+	  --output-pkg github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1 \
+	  --output-file openapi_generated.go \
+	  --report-filename pkg/apis/api-rules/violation_exceptions.list \
+	  github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1
 	# Force the timestamp to be up to date
 	touch $@
-	# Delete the link
-	[ -e ./v4 ] && rm -rf v4
 
 
 # generates many other files (listers, informers, client etc).
 .PRECIOUS: pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go
-pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TOOL_GO_TO_PROTOBUF) $(TYPES)
-	bash -c 'source $(GOPATH)/pkg/mod/k8s.io/code-generator@v0.35.1/kube_codegen.sh && \
+ifneq ($(USE_NIX), true)
+pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TOOL_GO_TO_PROTOBUF)
+endif
+pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TYPES) vendor/modules.txt
+	export GOTOOLCHAIN=$(GOMOD_TOOLCHAIN); \
+	CODEGEN_DIR=$$(go list -mod=mod -m -f '{{.Dir}}' k8s.io/code-generator@v0.37.2); \
+	bash -c "source $$CODEGEN_DIR/kube_codegen.sh && \
 		kube::codegen::gen_helpers \
 			--boilerplate ./hack/custom-boilerplate.go.txt \
 			./pkg/apis && \
@@ -795,7 +976,7 @@ pkg/apis/workflow/v1alpha1/zz_generated.deepcopy.go: $(TOOL_GO_TO_PROTOBUF) $(TY
 			--output-dir ./pkg/client \
 			--output-pkg github.com/argoproj/argo-workflows/v4/pkg/client \
 			--with-watch \
-			./pkg/apis'
+			./pkg/apis"
 	# Force the timestamp to be up to date
 	touch $@
 
@@ -803,7 +984,7 @@ dist/kubernetes.swagger.json: Makefile
 	@mkdir -p dist
 	# recurl will only fetch if the file doesn't exist, so delete it
 	rm -f $@
-	./hack/recurl.sh $@ https://raw.githubusercontent.com/kubernetes/kubernetes/v1.35.1/api/openapi-spec/swagger.json
+	./hack/recurl.sh $@ https://raw.githubusercontent.com/kubernetes/kubernetes/v1.37.2/api/openapi-spec/swagger.json
 
 pkg/apiclient/_.secondary.swagger.json: hack/api/swagger/secondaryswaggergen.go pkg/apis/workflow/v1alpha1/openapi_generated.go dist/kubernetes.swagger.json
 	# We have `hack/api/swagger` so that most hack script do not depend on the whole code base and are therefore slow.
@@ -851,18 +1032,33 @@ docs/cli/argo.md: $(CLI_PKG_FILES) go.sum ui/dist/app/index.html hack/docs/cli.g
 docs/go-sdk-guide.md: $(TOOL_EMBEDDOC)
 	$(TOOL_EMBEDDOC)
 
-$(TOOL_MDSPELL): Makefile
+$(TOOL_CSPELL): Makefile
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	npm list -g markdown-spellcheck@1.3.1 > /dev/null || npm i -g markdown-spellcheck@1.3.1
+	npm list -g cspell@$(CSPELL_VERSION) > /dev/null || npm i -g cspell@$(CSPELL_VERSION)
 endif
 
+$(TOOL_TYPOS): Makefile
+# update this in Nix when upgrading it here
+ifneq ($(USE_NIX), true)
+	# typos has no npm package; install the prebuilt static binary
+	mkdir -p $(GOPATH)/bin
+	curl -sSfL https://github.com/crate-ci/typos/releases/download/v$(TYPOS_VERSION)/typos-v$(TYPOS_VERSION)-$(TYPOS_TARGET).tar.gz | tar -xz -C $(GOPATH)/bin ./typos
+endif
+
+# Markdown to spell-check: all tracked Markdown except SDKs, changelogs and the
+# generated API reference docs (whose typos come from upstream/vendored comments).
+SPELLCHECK_MD               = $(shell git ls-files '*.md' | grep -vE '^(sdks/|CHANGELOG|USERS\.md|docs/(fields|executor_swagger)\.md)')
+
 .PHONY: docs-spellcheck
-docs-spellcheck: $(TOOL_MDSPELL) $(QUICK_GENERATED_DOCS) ## Spell check docs
-	# check docs for spelling mistakes
-	$(TOOL_MDSPELL) --ignore-numbers --ignore-acronyms --en-us --no-suggestions --report $(shell find docs -name '*.md' -not -name upgrading.md -not -name README.md -not -name fields.md -not -name workflow-controller-configmap.md -not -name upgrading.md -not -name executor_swagger.md -not -path '*/cli/*' -not -name tested-kubernetes-versions.md -not -name new-features.md)
-	# alphabetize spelling file -- ignore first line (comment), then sort the rest case-sensitive and remove duplicates
-	$(shell cat .spelling | awk 'NR<2{ print $0; next } { print $0 | "LC_COLLATE=C sort" }' | uniq > .spelling.tmp && mv .spelling.tmp .spelling)
+ifneq ($(USE_NIX), true)
+docs-spellcheck: $(TOOL_TYPOS) $(TOOL_CSPELL)
+endif
+docs-spellcheck: $(QUICK_GENERATED_DOCS) ## Spell check docs
+	# catch common misspellings across all docs (config: _typos.toml)
+	$(TOOL_TYPOS) $(SPELLCHECK_MD)
+	# dictionary-based spell check of prose docs (config: .cspell.json)
+	$(TOOL_CSPELL) lint --no-progress --config .cspell.json "docs/**/*.md"
 
 $(TOOL_MARKDOWN_LINK_CHECK): Makefile
 # update this in Nix when upgrading it here
@@ -871,7 +1067,10 @@ ifneq ($(USE_NIX), true)
 endif
 
 .PHONY: docs-linkcheck
+ifneq ($(USE_NIX), true)
 docs-linkcheck: $(TOOL_MARKDOWN_LINK_CHECK)
+endif
+docs-linkcheck:
 	# check docs for broken links
 	$(TOOL_MARKDOWN_LINK_CHECK) -q -c .mlc_config.json $(shell find docs -name '*.md' -not -name fields.md -not -name executor_swagger.md)
 
@@ -882,19 +1081,25 @@ ifneq ($(USE_NIX), true)
 endif
 
 .PHONY: docs-lint
-docs-lint: $(TOOL_MARKDOWNLINT) $(QUICK_GENERATED_DOCS)
+ifneq ($(USE_NIX), true)
+docs-lint: $(TOOL_MARKDOWNLINT)
+endif
+docs-lint: $(QUICK_GENERATED_DOCS)
 	# lint docs
 	$(TOOL_MARKDOWNLINT) docs --fix --ignore docs/fields.md --ignore docs/executor_swagger.md --ignore docs/cli --ignore docs/walk-through/the-structure-of-workflow-specs.md --ignore docs/tested-kubernetes-versions.md --ignore docs/go-sdk-guide.md --ignore docs/database-migrations.md
 
-$(TOOL_MKDOCS): docs/requirements.txt
+$(TOOL_PROPERDOCS): docs/requirements.txt
 # update this in Nix when upgrading it here
 ifneq ($(USE_NIX), true)
-	python3 -m venv $(TOOL_MKDOCS_DIR)
-	$(TOOL_MKDOCS_DIR)/bin/pip install --no-cache-dir -r $<
+	python3 -m venv $(TOOL_PROPERDOCS_DIR)
+	$(TOOL_PROPERDOCS_DIR)/bin/pip install --no-cache-dir -r $<
 endif
 
 .PHONY: docs
-docs: $(TOOL_MKDOCS) docs-spellcheck docs-lint ## Build docs TODO: This is temporarily disabled to unblock merging PRs.
+ifneq ($(USE_NIX), true)
+docs: $(TOOL_PROPERDOCS)
+endif
+docs: docs-spellcheck docs-lint ## Build docs TODO: This is temporarily disabled to unblock merging PRs.
 	# docs-linkcheck
 	# copy README.md to docs/README.md
 	./hack/docs/copy-readme.sh
@@ -904,13 +1109,13 @@ docs: $(TOOL_MKDOCS) docs-spellcheck docs-lint ## Build docs TODO: This is tempo
 ifeq ($(shell echo $(GIT_BRANCH) | head -c 8),release-)
 	./hack/docs/tested-versions.sh > docs/tested-kubernetes-versions.md
 endif
-	TZ=UTC $(TOOL_MKDOCS) build --strict
+	TZ=UTC $(TOOL_PROPERDOCS) build --strict
 	# tell the user the fastest way to edit docs
-	@echo "ℹ️ If you want to preview your docs, open site/index.html. If you want to edit them with hot-reload, run 'make docs-serve' to start mkdocs on port 8000"
+	@echo "ℹ️ If you want to preview your docs, open site/index.html. If you want to edit them with hot-reload, run 'make docs-serve' to start properdocs on port 8000"
 
 .PHONY: docs-serve
 docs-serve: docs ## Build and serve the docs on localhost
-	$(TOOL_MKDOCS) serve
+	$(TOOL_PROPERDOCS) serve
 
 # pre-commit checks
 
@@ -922,7 +1127,10 @@ docs-serve: docs ## Build and serve the docs on localhost
 githooks: .git/hooks/pre-commit .git/hooks/commit-msg
 
 .PHONY: pre-commit
-pre-commit: codegen lint docs $(TOOL_BUF)  ## Run the pre-commit hooks
+ifneq ($(USE_NIX), true)
+pre-commit: $(TOOL_BUF)
+endif
+pre-commit: codegen lint docs  ## Run the pre-commit hooks
 	# marker file, based on it's modification time, we know how long ago this target was run
 	touch dist/pre-commit
 
@@ -969,7 +1177,7 @@ features-release: hack/featuregen/featuregen $(TOOL_MARKDOWNLINT)
 	$< update --version $(VERSION) --final
 	$(TOOL_MARKDOWNLINT) ./docs/new-features.md
 
-hack/featuregen/featuregen: hack/featuregen/main.go hack/featuregen/contents.go hack/featuregen/contents_test.go hack/featuregen/main_test.go
+hack/featuregen/featuregen: hack/featuregen/main.go hack/featuregen/contents.go hack/featuregen/contents_test.go hack/featuregen/main_test.go vendor/modules.txt
 	go test ./hack/featuregen
 	go build -o $@ ./hack/featuregen
 
@@ -995,7 +1203,7 @@ devcontainer-up: $(TOOL_DEVCONTAINER)
 	devcontainer up --workspace-folder .
 
 # gRPC/protobuf generation for artifact.proto
-pkg/apiclient/artifact/artifact.swagger.json: $(PROTO_BINARIES) $(TYPES) pkg/apiclient/artifact/artifact.proto
+pkg/apiclient/artifact/artifact.swagger.json: $(TYPES) pkg/apiclient/artifact/artifact.proto
 	$(call protoc,pkg/apiclient/artifact/artifact.proto)
 
 # Add artifact-proto to swagger dependencies
@@ -1004,3 +1212,7 @@ swagger: pkg/apiclient/artifact/artifact.swagger.json
 .PHONY: test-go-sdk
 test-go-sdk: ## Run all Go SDK examples
 	./hack/test-go-sdk.sh
+
+.PHONY: gomod2nix
+gomod2nix: ## Run gomod2nix via Docker to update gomod2nix.toml
+	docker run --rm -v $$(PWD):/app -w /app nixos/nix nix --extra-experimental-features "nix-command flakes" run github:nix-community/gomod2nix

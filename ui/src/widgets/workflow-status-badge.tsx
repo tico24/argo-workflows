@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
 import {historyUrl} from '../shared/history';
@@ -10,19 +10,16 @@ import {services} from '../shared/services';
 
 import './workflow-status-badge.scss';
 
-export function WorkflowStatusBadge() {
-    const navigate = useNavigate();
-    const location = useLocation();
-    const params = useParams();
+export function WorkflowStatusBadge({history, match}: RouteComponentProps<any>) {
     const isFirstRender = useRef(true);
     const queryParams = new URLSearchParams(location.search);
-    const namespace = params.namespace;
+    const namespace = match.params.namespace;
     const name = queryParams.get('name');
     const label = queryParams.get('label');
     const target = queryParams.get('target') || '_top';
 
     useEffect(() => {
-        navigate(historyUrl('widgets/workflow-status-badges/{namespace}', {namespace, name, label, target}));
+        history.push(historyUrl('widgets/workflow-status-badges/{namespace}', {namespace, name, label, target}));
     }, [namespace, name, label]);
 
     const [displayName, setDisplayName] = useState<string>();

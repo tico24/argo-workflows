@@ -1,7 +1,7 @@
 import {Page} from 'argo-ui/src/components/page/page';
 import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
-import {useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router-dom';
 
 import {uiUrl} from '../shared/base';
 import {ZeroState} from '../shared/components/zero-state';
@@ -9,18 +9,16 @@ import {historyUrl} from '../shared/history';
 import * as nsUtils from '../shared/namespaces';
 import {useCollectEvent} from '../shared/use-collect-event';
 
-export function PluginList() {
-    const navigate = useNavigate();
-    const params = useParams();
+export function PluginList({match, history}: RouteComponentProps<any>) {
     // state for URL and query parameters
     const isFirstRender = useRef(true);
-    const [namespace] = useState(nsUtils.getNamespace(params.namespace) || '');
+    const [namespace] = useState(nsUtils.getNamespace(match.params.namespace) || '');
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
             return;
         }
-        navigate(
+        history.push(
             historyUrl('plugins' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace
             })

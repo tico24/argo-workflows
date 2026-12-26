@@ -1,14 +1,18 @@
-# NOTE: all dependencies changed here must also be changed in the Makefile. 
+# NOTE: all dependencies changed here must also be changed in the Makefile.
 
 {
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     flake-parts = { url = "github:hercules-ci/flake-parts"; inputs.nixpkgs-lib.follows = "nixpkgs"; };
     devenv = {
-      url = "github:cachix/devenv/v1.6.1";
+      url = "github:cachix/devenv/v2.1.2";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nix-filter.url = "github:numtide/nix-filter";
+    gomod2nix = {
+      url = "github:nix-community/gomod2nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     treefmt-nix.url = "github:numtide/treefmt-nix";
     rust-overlay.url = "github:oxalica/rust-overlay";
     rust-overlay.inputs.nixpkgs.follows = "nixpkgs";
@@ -21,14 +25,44 @@
       perSystem = { pkgs, lib, config, system, ... }:
         let
           argoConfig = import ./conf.nix;
-          myyarn = pkgs.yarn.override { nodejs = pkgs.nodejs_22; };
+          myyarn = pkgs.yarn.override { inherit nodejs; };
           filter = inputs.nix-filter.lib;
+          # Keep these aligned with the matching go install targets in the Makefile.
+          # The `# renovate:` annotations let Renovate propose bumps in lockstep
+          # with the Makefile pins; the fetch/vendor hashes below still need a
+          # manual update in the same PR (Renovate cannot compute them).
+          toolVersions = {
+            kubeauto = "0.0.7";
+            mockery = "3.8.1";
+            # renovate: datasource=go depName=sigs.k8s.io/controller-tools
+            controllerTools = "0.23.0";
+            # renovate: datasource=go depName=k8s.io/code-generator
+            codeGenerator = "0.37.2";
+            # renovate: datasource=go depName=google.golang.org/protobuf
+            protocGenGo = "1.36.12";
+            # renovate: datasource=go depName=google.golang.org/grpc/cmd/protoc-gen-go-grpc
+            protocGenGoGrpc = "1.6.2";
+            # renovate: datasource=go depName=github.com/grpc-ecosystem/grpc-gateway/v2
+            grpcGateway = "2.34.0";
+            kubeOpenapi = "0.0.0-20260821135717-be32def86098";
+            goSwagger = "0.33.1";
+            goimports = "0.35.0";
+            gotestsum = "1.12.3";
+            buf = "1.65.0";
+          };
+          goVersion = argoConfig.goVersion;
+          goVersionParts = lib.splitString "." goVersion;
+          goMajor = builtins.elemAt goVersionParts 0;
+          goMinor = builtins.elemAt goVersionParts 1;
+          goMajorMinor = "${goMajor}.${goMinor}";
+          goPackageAttr = "go_${goMajor}_${goMinor}";
+          buildGoModuleAttr = "buildGo${goMajor}${goMinor}Module";
 
           # dependencies for building the go binaries
           initialFilteredSrc = filter {
             root = ../../.;
             include = [
-              "." # Way easier to tell it what to exclude than what to include so include all. 
+              "." # Way easier to tell it what to exclude than what to include so include all.
               "devenv.yaml"
             ];
             exclude = [
@@ -62,14 +96,22 @@
             inherit (pkgs) fetchurl nix-gitignore stdenv lib fetchgit;
             inherit nodeEnv;
           };
-          pythonPkgs = pkgs.python310Packages;
-          mkdocs = with pythonPkgs; # upgrade this in the Makefile if upgraded here
+          pythonPkgs = pkgs.python312Packages;
+          # ProperDocs is the MkDocs fork we build the docs with (see the Makefile
+          # and docs/requirements.txt — keep the version aligned). It is not yet in
+          # nixpkgs, so we build it from its PyPI wheel; the Material theme,
+          # mkdocs-redirects and pymdown-extensions come from nixpkgs, which also
+          # pulls in the `mkdocs` package that those plugins import at runtime.
+          properdocs = with pythonPkgs; # upgrade this in the Makefile if upgraded here
             buildPythonPackage rec {
-              pname = "mkdocs";
-              version = "1.2.4";
+              pname = "properdocs";
+              version = "1.6.7";
+              format = "wheel";
               src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-jnlwomGDSH/ioQQZQMb9A6oNvlVJ5Qw+cZT1Zcs8Z4o=";
+                inherit pname version format;
+                dist = "py3";
+                python = "py3";
+                hash = "sha256-b6DPouAb8zj2hIksilBs9w6oiufzR5yTO2+iAWgQHL0=";
               };
               propagatedBuildInputs = [
                 mergedeep markdown click
@@ -78,92 +120,23 @@
                 jinja2
                 watchdog
                 importlib-metadata
-                typing-extensions
                 packaging
-                colorama
+                pathspec
+                platformdirs
+                markupsafe
                 ghp-import
               ];
               doCheck = false;
             };
-          mkdocs-material-extensions = with pythonPkgs; # upgrade this in the Makefile if upgraded here
-            buildPythonPackage rec {
-              pname = "mkdocs_material_extensions";
-              version = "1.1.1";
-              src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-nAA9px4swkk9kQI3RIxnLgDO/IANPWrpPS/GmXnjvZM=";
-              };
-              buildInputs = [ hatchling babel ];
-              format = "pyproject";
-            };
-          mkdocs-material = with pythonPkgs; # upgrade this in the Makefile if upgraded here
-            buildPythonPackage rec {
-              pname = "mkdocs-material";
-              version = "8.1.9";
-              src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-oVhzpeEWv0YVr0/O3IWgU3SSRkNlKGy6UDENlvsGaVg=";
-              };
-              propagatedBuildInputs = [
-                mkdocs-material-extensions
-                pygments
-                markdown
-                mkdocs
-                pymdown-extensions
-                jinja2
-                colorama
-                regex
-                requests
-              ];
-              doCheck = false;
-            };
-          editdistpy = with pythonPkgs;
-            buildPythonPackage rec {
-              pname = "editdistpy";
-              version = "0.1.3";
-              src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-s8rQcxnXn+izumv5IpPelikykX2I6cYk33tqRL3fHcw=";
-              };
-            };
-          symspellpy = with pythonPkgs;
-            buildPythonPackage rec {
-              pname = "symspellpy";
-              version = "6.7.7";
-              src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-9sMVGHeAvC3TD8nKMu8Hb4m7/LKns/mjd5JvH2reAIU=";
-              };
-              buildInputs = [ setuptools ];
-              propagatedBuildInputs = [ editdistpy ];
-              format = "pyproject";
-            };
-          mkdocs-spellcheck = with pythonPkgs; # upgrade this in the Makefile if upgraded here
-            buildPythonPackage rec {
-              pname = "mkdocs-spellcheck";
-              version = "0.2.1";
-              src = fetchPypi {
-                inherit pname version;
-                hash = "sha256-g8neboAWGGN04EWsSBKj4oHyKVN/iKP4wANO+Ba3nI4=";
-              };
-              format = "pyproject";
-              buildInputs = [
-                pdm-pep517
-              ];
-              propagatedBuildInputs = [
-                symspellpy
-              ];
-            };
-          pythonEnv = pkgs.python310.withPackages (ps: [
+          pythonEnv = pkgs.python312.withPackages (ps: [
             ps.pytest
             ps.typing-extensions
             ps.mypy
             ps.autopep8
             ps.pip
-            mkdocs
-            mkdocs-material-extensions
-            mkdocs-material
-            mkdocs-spellcheck
+            properdocs
+            ps.mkdocs-material
+            ps.mkdocs-redirects
           ]);
 
           mkEnvSerialize = (envKey: envValue: "export ${envKey}=${envValue};");
@@ -184,16 +157,43 @@
           _module.args = import inputs.nixpkgs {
             inherit system;
             overlays = [
+              inputs.gomod2nix.overlays.default
               inputs.rust-overlay.overlays.default
-              (self: super: {
-                go = super.go_1_24;
-                buildGoModule = super.buildGo124Module;
-              })
+              (self: super:
+                let
+                  nixpkgsGo = if builtins.hasAttr goPackageAttr super
+                    then builtins.getAttr goPackageAttr super
+                    else throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${goPackageAttr}";
+                  # Go patch releases reach nixpkgs via staging, so they can lag
+                  # go.mod by weeks. Until one lands, build goVersion from source
+                  # with nixpkgs' own derivation (same patches and build steps).
+                  goPackage =
+                    if lib.versions.majorMinor nixpkgsGo.version != goMajorMinor
+                    then throw "go.mod requires Go ${goVersion}; nixpkgs ${goPackageAttr} provides ${nixpkgsGo.version}, which is not ${goMajorMinor}.x"
+                    else if lib.versionOlder nixpkgsGo.version goVersion
+                    then nixpkgsGo.overrideAttrs {
+                      version = goVersion;
+                      src = super.fetchurl {
+                        url = "https://go.dev/dl/go${goVersion}.src.tar.gz";
+                        hash = argoConfig.goSrcHash;
+                      };
+                    }
+                    else nixpkgsGo;
+                in
+                {
+                  # buildGo<MM>Module is built against buildPackages.go_<M>_<M>,
+                  # so replacing that attribute makes it use goPackage too.
+                  ${goPackageAttr} = goPackage;
+                  go = builtins.getAttr goPackageAttr self;
+                  buildGoModule = if builtins.hasAttr buildGoModuleAttr self
+                    then builtins.getAttr buildGoModuleAttr self
+                    else throw "go.mod requires Go ${goVersion}, but nixpkgs does not provide ${buildGoModuleAttr}";
+                })
             ];
           };
 
           packages = {
-            ${package.name} = pkgs.buildGoModule {
+            ${package.name} = pkgs.buildGoApplication {
               pname = package.name;
               inherit (package) version;
               src = pkgs.runCommand "${package.name}-src-with-placeholder-ui" {
@@ -211,13 +211,13 @@
                   echo "<html><body>Placeholder UI for Nix build</body></html>" > $out/ui/dist/app/index.html
                   echo "This is a placeholder file for Nix build." > $out/ui/dist/app/README.txt
                 '';
-              vendorHash = "sha256-zUfxtBSLyygW0UwVG8dodU8MPdP2hEezvwXa34EyqKU=";
+              modules = ./gomod2nix.toml;
               doCheck = false;
             };
 
             kubeauto = pkgs.buildGoModule rec {
               pname = "kubeauto";
-              version = "0.0.7";
+              version = toolVersions.kubeauto;
               src = pkgs.fetchFromGitHub {
                 owner = "kitproj";
                 repo = "kubeauto";
@@ -228,76 +228,96 @@
             };
 
             mockery = pkgs.go-mockery.overrideAttrs(old: rec {
-              version = "2.53.3";
+              version = toolVersions.mockery;
               src = pkgs.fetchFromGitHub {
                 owner = "vektra";
                 repo = "mockery";
                 rev = "v${version}";
-                sha256 = "sha256-X0cHpv4o6pzgjg7+ULCuFkspeff95WFtJbVHqy4LxAg=";
+                sha256 = "sha256-HCbnifYWE/3CG85dt0FPWT9hLSQbgOXuOKTBJHO0S2U=";
               };
-              vendorHash = "sha256-AQY4x2bLqMwHIjoKHzEm1hebR29gRs3LJN8i00Uup5o=";
+              vendorHash = "sha256-ksfAHdPdOd8ELS0CSBg+E7KPd5xX/uGeLPn9HiItjdI=";
+              # nixpkgs' prePatch rewrites Taskfile.yml test targets that no longer exist in v3.8.x;
+              # tests are disabled so the patching is unnecessary.
+              prePatch = "";
+              doCheck = false;
             });
 
-            protoc-gen-gogo-all = pkgs.buildGoModule rec {
-              pname = "protoc-gen-gogo";
-              version = "1.3.2"; # upgrade this in the Makefile if upgraded here
+            protoc-gen-go = pkgs.buildGoModule rec {
+              pname = "protoc-gen-go";
+              version = toolVersions.protocGenGo;
 
               src = pkgs.fetchFromGitHub {
-                owner = "gogo";
-                repo = "protobuf";
+                owner = "protocolbuffers";
+                repo = "protobuf-go";
                 rev = "v${version}";
-                sha256 = "sha256-CoUqgLFnLNCS9OxKFS7XwjE17SlH6iL1Kgv+0uEK2zU=";
+                sha256 = "sha256-1jaQXOwy5x2Yqzkkb5l/kbOhFVUgZ0N1yemDhgq32VE=";
               };
+              subPackages = [ "cmd/protoc-gen-go" ];
               doCheck = false;
-              vendorHash = "sha256-nOL2Ulo9VlOHAqJgZuHl7fGjz/WFAaWPdemplbQWcak=";
+              vendorHash = "sha256-EAkrbx9pTBhZ0y0ub14PnMINrk1M6yEgnGapzpgXqBU=";
+            };
+            protoc-gen-go-grpc = pkgs.buildGoModule rec {
+              pname = "protoc-gen-go-grpc";
+              version = toolVersions.protocGenGoGrpc;
+
+              src = pkgs.fetchFromGitHub {
+                owner = "grpc";
+                repo = "grpc-go";
+                rev = "cmd/protoc-gen-go-grpc/v${version}";
+                sha256 = "sha256-I1sPfKhpCb/GNznKgEE2BZ11vAwJIc6HYf78/nIDRy4=";
+              };
+              modRoot = "cmd/protoc-gen-go-grpc";
+              doCheck = false;
+              vendorHash = "sha256-lBOgdAE2FT5ZQxfG/ugqxtH5RB3946VJYjm+VUT1AEI=";
             };
             grpc-ecosystem = pkgs.buildGoModule rec {
               pname = "grpc-ecosystem";
-              version = "1.16.0"; # upgrade this in the Makefile if upgraded here
+              version = toolVersions.grpcGateway;
 
               src = pkgs.fetchFromGitHub {
                 owner = "grpc-ecosystem";
                 repo = "grpc-gateway";
                 rev = "v${version}";
-                sha256 = "sha256-jJWqkMEBAJq50KaXccVpmgx/hwTdKgTtNkz8/xYO+Dc=";
+                sha256 = "sha256-ell+E75F5KC5OAwuP/tjdeyIouLLAGmcXqeWsJG/HC0=";
               };
+              subPackages = [ "protoc-gen-grpc-gateway" "protoc-gen-openapiv2" ];
               doCheck = false;
-              vendorHash = "sha256-jVOb2uHjPley+K41pV+iMPNx67jtb75Rb/ENhw+ZMoM=";
+              vendorHash = "sha256-0EiubUU7p0HsHWnTLITzpBVB8D1JQSwCe3LmXp52/4A=";
             };
 
             go-swagger = pkgs.go-swagger.overrideAttrs (old: rec {
-              version = "0.31.0";
+              version = toolVersions.goSwagger;
               src = pkgs.fetchFromGitHub {
                 owner = "go-swagger";
                 repo = "go-swagger";
                 rev = "v${version}";
-                sha256 = "sha256-PeH9bkRObsw4+ttuWhaPfPQQTOAw8pwlgTEtPoUBiIQ=";
+                sha256 = "sha256-CVfGKkqneNgSJZOptQrywCioSZwJP0XGspVM3S45Q/k=";
               };
-              vendorHash = "sha256-PBzJMXPZ2gVdrW3ZeerhR1BeT9vWIIS1vCTjz3UFHes=";
+              vendorHash = "sha256-x3fTIXmI5NnOKph1D84MHzf1Kod+WLYn1JtnWLr4x+U=";
             });
 
             controller-tools = pkgs.kubernetes-controller-tools.overrideAttrs (old: rec {
-              version = "0.17.2";
+              version = toolVersions.controllerTools;
               src = pkgs.fetchFromGitHub {
                 owner = "kubernetes-sigs";
                 repo = "controller-tools";
                 rev = "v${version}";
-                sha256 = "sha256-AUYduzIEWCJDskoChXmQViR5ON4YZr4MKvFys03hBkY=";  # Replace with correct hash
+                sha256 = "sha256-BvFMLjxC5iZk9gmTgMA6ZFBHXwGzi35sz63uVB0A+xs=";
               };
-              vendorHash = "sha256-Y7xYmD3fxAIo/NyLzBuSdbHIrduJ33SpK2I6LfOzNac=";
+              vendorHash = "sha256-eGp5KRangcOwvAEFDJrKBFZGLqB4tqK2AiltFlG4hM0=";
             });
 
             k8sio-tools = pkgs.buildGoModule rec {
               pname = "k8sio-tools";
-              version = "0.21.5"; # upgrade this in the Makefile if upgraded here
+              version = toolVersions.codeGenerator;
 
               src = pkgs.fetchFromGitHub {
                 owner = "kubernetes";
                 repo = "code-generator";
                 rev = "v${version}";
-                sha256 = "sha256-x05eAO2oAq/jm1SBgwjKo6JRt/j4eMn7oA0cwswLxk8=";
+                sha256 = "sha256-5c72/ySGNA1FtU0LVn4GyFvkIMUfD/FRtBgG5QrLqK4=";
               };
-              vendorHash = "sha256-Re8Voj2nO8geLCrbDPqD5rLyiUqE7APcgOnAEJzlkOk=";
+              vendorHash = "sha256-ZeeY4CLIwZ77pKK2yX2LoE83ij4Sp0Bs2u3xTIZOHsg=";
               doCheck = false;
             };
 
@@ -327,6 +347,79 @@
               doCheck = false;
             };
 
+            buf = pkgs.buildGoModule rec {
+              pname = "buf";
+              version = toolVersions.buf;
+              src = pkgs.fetchFromGitHub {
+                owner = "bufbuild";
+                repo = "buf";
+                rev = "v${version}";
+                sha256 = "1vgwp4nm1kqisrywph6wdp6rvc3wsbzldvvdh8wnd7gd303j255s";
+              };
+              vendorHash = "sha256-8Vh6txDsPOGad6rsW9hkahT+3Dku+aECaWpkGHgW7fs=";
+              doCheck = false;
+            };
+
+            openapi-gen = pkgs.buildGoModule rec {
+              pname = "openapi-gen";
+              version = toolVersions.kubeOpenapi;
+              src = pkgs.fetchFromGitHub {
+                owner = "kubernetes";
+                repo = "kube-openapi";
+                rev = "be32def86098";
+                hash = "sha256-qOHlpI97/0PLP1qF1RwogcorySTVb2uotOOfeZjfN6w=";
+              };
+              subPackages = [ "cmd/openapi-gen" ];
+              vendorHash = "sha256-N1jTUaAY16/cFIlyNLMrVwir4eitc3ULIH3T4cVd2hg=";
+              doCheck = false;
+            };
+
+            goimports = pkgs.buildGoModule rec {
+              pname = "goimports";
+              version = toolVersions.goimports;
+              src = pkgs.fetchFromGitHub {
+                owner = "golang";
+                repo = "tools";
+                rev = "v${version}";
+                hash = "sha256-h53fIvf3pedJXlopOEWYq5Hp7IVNsTIGychuCBPwY1I=";
+              };
+              subPackages = [ "cmd/goimports" ];
+              vendorHash = "sha256-L2VYebgRTdiJyIBW437hvt8RyF4D4P8rjFvjNiDtu6Q=";
+              doCheck = false;
+            };
+
+            gotestsum = pkgs.buildGoModule rec {
+              pname = "gotestsum";
+              version = toolVersions.gotestsum;
+              src = pkgs.fetchFromGitHub {
+                owner = "gotestyourself";
+                repo = "gotestsum";
+                rev = "v${version}";
+                hash = "sha256-j8lB0TIHK8/yMzaTB5OOaboEtnB6IsTybz8sJbNoQt4=";
+              };
+              vendorHash = "sha256-UInHqKzntK0fYsUKZ2jW4akymeRd3sMQKf8+//TQb7g=";
+              doCheck = false;
+            };
+
+            snipdoc = pkgs.rustPlatform.buildRustPackage rec {
+              pname = "snipdoc";
+              version = "0.1.12";
+              src = pkgs.fetchFromGitHub {
+                owner = "kaplanelad";
+                repo = "snipdoc";
+                rev = "v${version}";
+                hash = "sha256-3tF871gZouZMJ3LOzlucaxEy3q8TNoc08GVCT0aYOUk=";
+              };
+              cargoHash = "sha256-chi8q+zTewc7xpyvQbnMU7Lmd0Y4qFrIFCSh7IBITxU=";
+              doCheck = false;
+            };
+
+            nodeDependencies = nodePackages.shell.nodeDependencies;
+
+            inherit (pkgs) go jq protobuf diffutils golangci-lint kustomize gotools kubectl k3d docker gettext lsof typos cspell gomod2nix;
+            inherit nodejs;
+            yarn = myyarn;
+
             default = config.packages.${package.name};
           };
 
@@ -336,35 +429,54 @@
               shellHook = ''
                 unset GOROOT;
                 unset GOPATH;
+                # Create the k3d cluster Tilt deploys into (context k3d-k3s-default);
+                # idempotent, the same one `make start` uses. Then run `make start`
+                # (or `tilt up`) to build and run the stack in-cluster.
+                make k3d-up
               '';
-              inputsFrom = [ 
+              inputsFrom = [
                 (pkgs.rust-bin.selectLatestNightlyWith (toolchain: toolchain.default))
-                config.packages.${package.name} 
+                config.packages.${package.name}
               ];
               packages = with pkgs; [
                 (rust-bin.selectLatestNightlyWith (toolchain: toolchain.default))
                 config.packages.mockery
-                config.packages.protoc-gen-gogo-all
+                config.packages.protoc-gen-go
+                config.packages.protoc-gen-go-grpc
                 config.packages.grpc-ecosystem
                 config.packages.go-swagger
                 config.packages.controller-tools
                 config.packages.k8sio-tools
                 config.packages.goreman
                 config.packages.stern
+                config.packages.buf
+                config.packages.openapi-gen
+                config.packages.snipdoc
                 config.packages.${package.name}
                 config.packages.kubeauto
                 nodePackages.shell.nodeDependencies
+                typos
+                cspell
                 gopls
                 go
-                goimports
+                config.packages.goimports
                 jq
                 nodejs
                 pythonEnv
-                clang-tools
                 protobuf
                 myyarn
                 diffutils
                 kustomize
+                gomod2nix
+                config.packages.gotestsum
+                golangci-lint
+                gotools
+                kubectl
+                tilt
+                k3d
+                docker
+                gettext
+                lsof
               ];
             };
 
@@ -376,27 +488,41 @@
                   # This is your devenv configuration
                   packages = with pkgs; [
                     config.packages.mockery
-                    config.packages.protoc-gen-gogo-all
+                    config.packages.protoc-gen-go
+                    config.packages.protoc-gen-go-grpc
                     config.packages.grpc-ecosystem
                     config.packages.go-swagger
                     config.packages.controller-tools
                     config.packages.k8sio-tools
                     config.packages.goreman
                     config.packages.stern
+                    config.packages.buf
+                    config.packages.openapi-gen
+                    config.packages.snipdoc
                     config.packages.kubeauto
                     nodePackages.shell.nodeDependencies
+                    typos
+                    cspell
                     gopls
                     go
-                    goimports
+                    config.packages.goimports
                     jq
                     nodejs
                     pythonEnv
-                    clang-tools
                     protobuf
                     myyarn
                     diffutils
                     config.packages.${package.name}
                     kustomize
+                    config.packages.gotestsum
+                    golangci-lint
+                    gotools
+                    kubectl
+                    tilt
+                    k3d
+                    docker
+                    gettext
+                    lsof
                   ];
                   enterShell = ''
                     unset GOPATH;
@@ -405,14 +531,13 @@
                     ./hack/free-port.sh 2746;
                     ./hack/free-port.sh 8080;
                     yarn --cwd ui install;
-                    sleep 5;
                     clear;
-                    echo "Development shell is now ready, note that port-forwarding is running in the background"
+                    echo "Development shell is now ready. Run 'make start' (or 'tilt up') to build and run the stack in-cluster via Tilt."
                   '';
                 })
               ];
             };
-            default = config.devShells.devEnv;
+            default = config.devShells.controller;
           };
 
           treefmt = {

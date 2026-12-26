@@ -3,7 +3,7 @@ import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import {Tabs} from 'argo-ui/src/components/tabs/tabs';
 import {useContext, useEffect, useRef, useState} from 'react';
 import * as React from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router-dom';
 import {Observable} from 'rxjs';
 import {filter, map} from 'rxjs/operators';
 
@@ -37,37 +37,40 @@ import {ID} from './id';
 
 import './event-flow-page.scss';
 
-export function EventFlowPage() {
+// The list includes archived workflows, so an unbounded list can be huge and very expensive for the database.
+const workflowsLimit = 500;
+
+export function EventFlowPage({history, location, match}: RouteComponentProps<any>) {
     // boiler-plate
-    const navigate = useNavigate();
-    const location = useLocation();
-    const routeParams = useParams();
     const {navigation} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
 
     // state for URL and query parameters
     const isFirstRender = useRef(true);
-    const [namespace, setNamespace] = useState(nsUtils.getNamespace(routeParams.namespace) || '');
+    const [namespace, setNamespace] = useState(nsUtils.getNamespace(match.params.namespace) || '');
     const [showFlow, setShowFlow] = useState(queryParams.get('showFlow') === 'true');
     const [showWorkflows, setShowWorkflows] = useState(queryParams.get('showWorkflows') !== 'false');
     const [expanded, setExpanded] = useState(queryParams.get('expanded') === 'true');
     const [selectedNode, setSelectedNode] = useState<Node>(queryParams.get('selectedNode'));
     const [tab, setTab] = useState<Node>(queryParams.get('tab'));
 
-    useQueryParams(p => {
-        setShowFlow(p.get('showFlow') === 'true');
-        setShowWorkflows(p.get('showWorkflows') === 'true');
-        setExpanded(p.get('expanded') === 'true');
-        setSelectedNode(p.get('selectedNode'));
-        setTab(p.get('tab'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setShowFlow(p.get('showFlow') === 'true');
+            setShowWorkflows(p.get('showWorkflows') === 'true');
+            setExpanded(p.get('expanded') === 'true');
+            setSelectedNode(p.get('selectedNode'));
+            setTab(p.get('tab'));
+        }),
+        [history]
+    );
 
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
             return;
         }
-        navigate(
+        history.push(
             historyUrl('event-flow' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
                 showFlow,
@@ -118,7 +121,7 @@ export function EventFlowPage() {
         }
         const listWatch = new ListWatch<Workflow>(
             () =>
-                services.workflows.list(namespace, null, ['events.argoproj.io/sensor', 'events.argoproj.io/trigger'], null, [
+                services.workflows.list(namespace, null, ['events.argoproj.io/sensor', 'events.argoproj.io/trigger'], {limit: workflowsLimit}, [
                     'metadata',
                     'items.metadata.name',
                     'items.metadata.namespace',
@@ -304,6 +307,14 @@ export function EventFlowPage() {
                             <Footnote>
                                 <InfoIcon /> Event-flow is proxy for events. It is based on the pod logs of the event sources and sensors, so should be treated only as indicative
                                 of activity.
+                            </Footnote>
+                        </div>
+                    )}
+                    {showWorkflows && (
+                        <div className='argo-container'>
+                            <Footnote>
+                                <InfoIcon /> Up to {workflowsLimit} workflows across all triggers are loaded initially, plus any created while this page is open. Triggers that have
+                                not run recently may show no workflows.
                             </Footnote>
                         </div>
                     )}

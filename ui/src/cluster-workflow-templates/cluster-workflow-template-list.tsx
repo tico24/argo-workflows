@@ -2,7 +2,7 @@ import {Page} from 'argo-ui/src/components/page/page';
 import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useState} from 'react';
-import {Link, useLocation} from 'react-router-dom';
+import {Link, RouteComponentProps} from 'react-router-dom';
 
 import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
@@ -23,8 +23,7 @@ import {ClusterWorkflowTemplateMarkdown} from './cluster-workflow-template-markd
 
 import './cluster-workflow-template-list.scss';
 
-export function ClusterWorkflowTemplateList() {
-    const location = useLocation();
+export function ClusterWorkflowTemplateList({history, location}: RouteComponentProps<any>) {
     const {navigation} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
     const [templates, setTemplates] = useState<models.ClusterWorkflowTemplate[]>();
@@ -41,9 +40,12 @@ export function ClusterWorkflowTemplateList() {
         }
     }
 
-    useQueryParams(p => {
-        setSidePanel(p.get('sidePanel'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setSidePanel(p.get('sidePanel'));
+        }),
+        [history]
+    );
 
     useEffect(() => {
         fetchClusterWorkflowTemplates();

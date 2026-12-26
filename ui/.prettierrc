@@ -9,7 +9,7 @@
     "",
     ".[s?]css$"
 ],
-  "importOrderTypeScriptVersion": "5.9.3",
+  "importOrderTypeScriptVersion": "4.9.5",
   "jsxSingleQuote": true,
   "jsxBracketSameLine": true,
   "printWidth": 180,

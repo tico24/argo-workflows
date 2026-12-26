@@ -1,10 +1,7 @@
-import type {AnnotationOptions} from 'chartjs-plugin-annotation';
-
 import {denominator} from '../shared/duration';
 import {getColorForNodePhase, Workflow} from '../shared/models';
-import type {Chart} from './reports';
 
-export function workflowsToChartData(workflows: Workflow[], limit: number): Chart[] {
+export function workflowsToChartData(workflows: Workflow[], limit: number) {
     const filteredWorkflows = workflows
         .filter(wf => !!wf.status.finishedAt)
         .map(wf => ({
@@ -21,7 +18,7 @@ export function workflowsToChartData(workflows: Workflow[], limit: number): Char
     const labels: string[] = new Array(filteredWorkflows.length);
     const backgroundColors: string[] = new Array(filteredWorkflows.length);
     const durationData: number[] = new Array(filteredWorkflows.length);
-    const resourceData = {} as {[resource: string]: number[]};
+    const resourceData = {} as any;
 
     filteredWorkflows.forEach((wf, i) => {
         labels[i] = wf.name;
@@ -39,22 +36,7 @@ export function workflowsToChartData(workflows: Workflow[], limit: number): Char
         'memory': 'blue',
         'storage': 'purple',
         'ephemeral-storage': 'purple'
-    } as {[resource: string]: string};
-
-    const avgDuration = durationData.length > 0 ? durationData.reduce((a, b) => a + b, 0) / durationData.length : 0;
-    const avgLine: AnnotationOptions<'line'> = {
-        type: 'line',
-        scaleID: 'duration',
-        yMin: avgDuration,
-        yMax: avgDuration,
-        borderColor: 'gray',
-        borderWidth: 1,
-        label: {
-            display: true,
-            position: 'start',
-            content: 'Average'
-        }
-    };
+    } as any;
 
     return [
         {
@@ -63,35 +45,48 @@ export function workflowsToChartData(workflows: Workflow[], limit: number): Char
                 labels,
                 datasets: [
                     {
-                        yAxisID: 'duration',
                         data: durationData,
                         backgroundColor: backgroundColors
                     }
                 ]
             },
             options: {
-                scales: {
-                    x: {},
-                    duration: {
-                        beginAtZero: true,
-                        ticks: {},
-                        title: {
-                            display: true,
-                            text: 'Duration (seconds)'
-                        }
-                    }
+                title: {
+                    display: true,
+                    text: 'Duration'
                 },
-                plugins: {
-                    title: {
-                        display: true,
-                        text: 'Duration'
-                    },
-                    legend: {display: false},
-                    annotation: {
-                        annotations: {
-                            avgLine
+                legend: {display: false},
+                scales: {
+                    xAxes: [{}],
+                    yAxes: [
+                        {
+                            id: 'duration',
+                            ticks: {
+                                beginAtZero: true
+                            },
+                            scaleLabel: {
+                                display: true,
+                                labelString: 'Duration (seconds)'
+                            }
                         }
-                    }
+                    ]
+                },
+                annotation: {
+                    annotations: [
+                        {
+                            type: 'line',
+                            mode: 'horizontal',
+                            scaleID: 'duration',
+                            value: durationData.length > 0 ? durationData.reduce((a, b) => a + b, 0) / durationData.length : 0,
+                            borderColor: 'gray',
+                            borderWidth: 1,
+                            label: {
+                                enabled: true,
+                                position: 'left',
+                                content: 'Average'
+                            }
+                        }
+                    ]
                 }
             }
         },
@@ -100,34 +95,29 @@ export function workflowsToChartData(workflows: Workflow[], limit: number): Char
                 name: 'resources',
                 labels,
                 datasets: Object.entries(resourceData).map(([resource, data]) => ({
-                    yAxisID: resource,
+                    yAxesID: resource,
                     label: resource,
                     data,
                     backgroundColor: resourceColors[resource] || 'black'
                 }))
             },
             options: {
-                scales: {
-                    x: {},
-                    ...Object.fromEntries(
-                        Object.keys(resourceData).map(resource => [
-                            resource,
-                            {
-                                beginAtZero: true,
-                                ticks: {},
-                                title: {
-                                    display: true,
-                                    text: resource + ' (' + denominator(resource) + ')'
-                                }
-                            }
-                        ])
-                    )
+                title: {
+                    display: true,
+                    text: 'Resources (not available for archived workflows)'
                 },
-                plugins: {
-                    title: {
-                        display: true,
-                        text: 'Resources (not available for archived workflows)'
-                    }
+                scales: {
+                    xAxes: [{}],
+                    yAxes: Object.keys(resourceData).map(resource => ({
+                        id: resource,
+                        ticks: {
+                            beginAtZero: true
+                        },
+                        scaleLabel: {
+                            display: true,
+                            labelString: resource + ' (' + denominator(resource) + ')'
+                        }
+                    }))
                 }
             }
         }

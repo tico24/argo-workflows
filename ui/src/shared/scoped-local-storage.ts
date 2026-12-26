@@ -13,7 +13,7 @@ export class ScopedLocalStorage {
             if (typeof x === typeof defaultValue) {
                 return x;
             }
-        } catch {
+        } catch (ignored) {
             // noop
         }
         return defaultValue;

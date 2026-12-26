@@ -5,6 +5,12 @@
 # Even then the buildFlags are not passed into Go, meaning you won't see the correct version info yet. 
 # This is only intended for quick developing at the moment, gradually more functionality will be pushed here. 
 rec {
+  # Keep in sync with go.mod
+  goVersion = "1.27.4";
+  # Hash of https://go.dev/dl/go<goVersion>.src.tar.gz; update it with goVersion:
+  #   nix store prefetch-file https://go.dev/dl/go<goVersion>.src.tar.gz
+  # Only used while nixpkgs' Go is older than goVersion and the flake builds Go itself.
+  goSrcHash = "sha256-c8+4VxrsDAEXdofbhxY9Rqog6XeWcncokaoXZU2aYJk=";
   version = "latest";
   env = {
     DEFAULT_REQUEUE_TIME = "1s";
@@ -46,6 +52,7 @@ rec {
   argoServer = {
     env = {
       UPPERIO_DB_DEBUG = "${env.UPPERIO_DB_DEBUG}";
+      CI_ONLY_DISABLE_ARTIFACT_SERVER_CHECKS = "true";
     };
     args = "--loglevel ${env.LOG_LEVEL} server --namespaced=${env.NAMESPACED} --auth-mode ${env.AUTH_MODE} --secure=${env.SECURE} --x-frame-options=SAMEORIGIN";
   };

@@ -3,7 +3,7 @@ import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import classNames from 'classnames';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router';
 
 import {artifactRepoHasLocation, findArtifact} from '../../../shared/artifacts';
 import {uiUrl} from '../../../shared/base';
@@ -19,7 +19,7 @@ import {archivalStatus, ArtifactRepository, execSpec, isArchivedWorkflow, isWork
 import {getPodName} from '../../../shared/pod-name';
 import {RetryWatch} from '../../../shared/retry-watch';
 import {services} from '../../../shared/services';
-import {getResolvedTemplates} from '../../../shared/template-resolution';
+import {getMainContainerNames, getResolvedTemplates} from '../../../shared/template-resolution';
 import {useCollectEvent} from '../../../shared/use-collect-event';
 import {useQueryParams} from '../../../shared/use-query-params';
 import {useResizableWidth} from '../../../shared/use-resizable-width';
@@ -47,7 +47,7 @@ import './workflow-details.scss';
 
 function parseSidePanelParam(param: string) {
     const [type, nodeId, container] = (param || '').split(':');
-    return {type, nodeId, container: container || 'main'};
+    return {type, nodeId, container};
 }
 
 const LEFT_NAV_WIDTH = 60;
@@ -91,15 +91,12 @@ function DeleteCheck(props: {isWfInDB: boolean; isWfInCluster: boolean}) {
     }
 }
 
-export function WorkflowDetails() {
+export function WorkflowDetails({history, location, match}: RouteComponentProps<any>) {
     // boiler-plate
-    const navigate = useNavigate();
-    const location = useLocation();
-    const params = useParams();
     const {navigation, popup} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
-    const namespace = params.namespace;
-    const name = params.name;
+    const namespace = match.params.namespace;
+    const name = match.params.name;
 
     const isFirstRender = useRef(true);
     const [tab, setTab] = useState(queryParams.get('tab') || 'workflow');
@@ -126,13 +123,16 @@ export function WorkflowDetails() {
         resizedElementRef: sidePanelRef
     });
 
-    useQueryParams(p => {
-        setUid(p.get('uid'));
-        setTab(p.get('tab') || 'workflow');
-        setNodeId(p.get('nodeId'));
-        setNodePanelView(p.get('nodePanelView'));
-        setSidePanel(p.get('sidePanel'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setUid(p.get('uid'));
+            setTab(p.get('tab') || 'workflow');
+            setNodeId(p.get('nodeId'));
+            setNodePanelView(p.get('nodePanelView'));
+            setSidePanel(p.get('sidePanel'));
+        }),
+        [history]
+    );
 
     function getInputParametersForNode(selectedWorkflowNodeId: string): Parameter[] {
         const selectedWorkflowNode = workflow && workflow.status && workflow.status.nodes && workflow.status.nodes[selectedWorkflowNodeId];
@@ -168,7 +168,7 @@ export function WorkflowDetails() {
             isFirstRender.current = false;
             return;
         }
-        navigate(historyUrl('workflows/{namespace}/{name}', {namespace, name, tab, nodeId, nodePanelView, sidePanel, uid}));
+        history.push(historyUrl('workflows/{namespace}/{name}', {namespace, name, tab, nodeId, nodePanelView, sidePanel, uid}));
     }, [namespace, name, tab, nodeId, nodePanelView, sidePanel, uid]);
 
     useEffect(() => {
@@ -504,13 +504,13 @@ export function WorkflowDetails() {
                             {workflow && workflow.status.conditions && hasWarningConditionBadge(workflow.status.conditions) && <span className='badge' />}
                         </a>
                         <a className={classNames({active: tab === 'events'})} onClick={() => setTab('events')} title='Events'>
-                            <i className='fa argo-icon-notification' />
+                            <i className='argo-icon-notification' />
                         </a>
                         <a className={classNames({active: tab === 'timeline'})} onClick={() => setTab('timeline')} title='Timeline'>
-                            <i className='fa argo-icon-timeline' />
+                            <i className='argo-icon-timeline' />
                         </a>
                         <a className={classNames({active: tab === 'workflow'})} onClick={() => setTab('workflow')} title='Workflow'>
-                            <i className='fa argo-icon-workflow' />
+                            <i className='argo-icon-workflow' />
                         </a>
                     </div>
                 )
@@ -587,7 +587,7 @@ export function WorkflowDetails() {
                             workflow={workflow}
                             initialPodName={podName}
                             initialNodeId={parsedSidePanel.nodeId}
-                            container={parsedSidePanel.container}
+                            container={parsedSidePanel.container || getMainContainerNames(workflow, workflow.status.nodes[parsedSidePanel.nodeId])[0]}
                             archived={isArchivedWorkflow(workflow)}
                         />
                     )}

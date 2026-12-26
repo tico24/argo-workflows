@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {ReactNode} from 'react';
+import {ReactChild} from 'react';
 
 import './inline-table.scss';
 
@@ -8,8 +8,8 @@ interface TableProps {
 }
 
 interface Row {
-    left: ReactNode;
-    right: ReactNode;
+    left: ReactChild;
+    right: ReactChild;
 }
 
 export function InlineTable(props: TableProps) {

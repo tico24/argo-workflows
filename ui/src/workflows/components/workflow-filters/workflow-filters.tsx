@@ -52,8 +52,8 @@ interface WorkflowFilterProps {
     setNamespace: (namespace: string) => void;
     setPhases: (phases: WorkflowPhase[]) => void;
     setLabels: (labels: string[]) => void;
-    setCreatedAfter: (createdAfter?: Date) => void;
-    setFinishedBefore: (finishedBefore?: Date) => void;
+    setCreatedAfter: (createdAfter: Date) => void;
+    setFinishedBefore: (finishedBefore: Date) => void;
     nameFilter: NameFilterKeys;
     nameValue: string;
     setNameFilter: (nameFilter: NameFilterKeys) => void;
@@ -101,7 +101,7 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
                     <p className='wf-filters-container__title'>Namespace</p>
                     <NamespaceFilter value={props.namespace} onChange={props.setNamespace} extraNamespaces={getUniqueNamespaces(props.workflows)} />
                 </div>
-                <div className='columns small-2 xlarge-12'>
+                <div className='columns small-2 xlarge-12' data-testid='workflow-name-filter'>
                     <DropDown
                         isMenu
                         closeOnInsideClick
@@ -155,7 +155,7 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
                     <div className='wf-filters-container__content'>
                         <DatePicker
                             selected={props.createdAfter}
-                            onChange={(date: Date | null) => props.setCreatedAfter(date ?? undefined)}
+                            onChange={props.setCreatedAfter}
                             placeholderText='From'
                             dateFormat='dd MMM yyyy'
                             todayButton='Today'
@@ -169,7 +169,7 @@ export function WorkflowFilters(props: WorkflowFilterProps) {
                     <div className='wf-filters-container__content'>
                         <DatePicker
                             selected={props.finishedBefore}
-                            onChange={(date: Date | null) => props.setFinishedBefore(date ?? undefined)}
+                            onChange={props.setFinishedBefore}
                             placeholderText='To'
                             dateFormat='dd MMM yyyy'
                             todayButton='Today'

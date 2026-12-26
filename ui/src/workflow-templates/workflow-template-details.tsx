@@ -3,13 +3,14 @@ import {Page} from 'argo-ui/src/components/page/page';
 import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
+import {getSubmitPrefillSearchParams} from '../shared/get_workflow_params';
 import {historyUrl} from '../shared/history';
 import * as models from '../shared/models';
 import {Workflow, WorkflowTemplate} from '../shared/models';
@@ -22,18 +23,15 @@ import {SubmitWorkflowPanel} from '../workflows/components/submit-workflow-panel
 import {WorkflowDetailsList} from '../workflows/components/workflow-details-list/workflow-details-list';
 import {WorkflowTemplateEditor} from './workflow-template-editor';
 
-export function WorkflowTemplateDetails() {
+export function WorkflowTemplateDetails({history, location, match}: RouteComponentProps<any>) {
     // boiler-plate
-    const navigate = useNavigate();
-    const location = useLocation();
-    const params = useParams();
     const {notifications, navigation, popup} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
 
     // state for URL and query parameters
     const isFirstRender = useRef(true);
-    const namespace = params.namespace;
-    const name = params.name;
+    const namespace = match.params.namespace;
+    const name = match.params.name;
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel'));
     const [tab, setTab] = useState<string>(queryParams.get('tab'));
     const [workflows, setWorkflows] = useState<Workflow[]>([]);
@@ -41,22 +39,26 @@ export function WorkflowTemplateDetails() {
     const {object: template, setObject: setTemplate, resetObject: resetTemplate, serialization, edited, lang, setLang} = useEditableObject<WorkflowTemplate>();
     const [error, setError] = useState<Error>();
 
-    useQueryParams(p => {
-        setSidePanel(p.get('sidePanel'));
-        setTab(p.get('tab'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setSidePanel(p.get('sidePanel'));
+            setTab(p.get('tab'));
+        }),
+        [history]
+    );
 
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
             return;
         }
-        navigate(
+        history.push(
             historyUrl('workflow-templates/{namespace}/{name}', {
                 namespace,
                 name,
                 sidePanel,
-                tab
+                tab,
+                extraSearchParams: getSubmitPrefillSearchParams(location.search)
             })
         );
     }, [namespace, name, sidePanel, tab]);
@@ -159,7 +161,9 @@ export function WorkflowTemplateDetails() {
                             name={name}
                             entrypoint={template.spec.entrypoint}
                             templates={template.spec.templates || []}
-                            workflowParameters={template.spec.arguments.parameters || []}
+                            workflowParameters={template.spec.arguments?.parameters || []}
+                            workflowArtifacts={template.spec.arguments?.artifacts || []}
+                            history={history}
                         />
                     )}
                     {sidePanel === 'share' && <WidgetGallery namespace={namespace} label={'workflows.argoproj.io/workflow-template=' + name} />}

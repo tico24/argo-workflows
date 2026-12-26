@@ -3,13 +3,14 @@ import {Page} from 'argo-ui/src/components/page/page';
 import {SlidingPanel} from 'argo-ui/src/components/sliding-panel/sliding-panel';
 import * as React from 'react';
 import {useContext, useEffect, useState} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
 import {Loading} from '../shared/components/loading';
 import {ZeroState} from '../shared/components/zero-state';
 import {Context} from '../shared/context';
+import {getSubmitPrefillSearchParams} from '../shared/get_workflow_params';
 import {historyUrl} from '../shared/history';
 import * as models from '../shared/models';
 import {ClusterWorkflowTemplate, Workflow} from '../shared/models';
@@ -24,15 +25,12 @@ import {WorkflowDetailsList} from '../workflows/components/workflow-details-list
 
 import '../workflows/components/workflow-details/workflow-details.scss';
 
-export function ClusterWorkflowTemplateDetails() {
+export function ClusterWorkflowTemplateDetails({history, location, match}: RouteComponentProps<any>) {
     // boiler-plate
-    const navigate = useNavigate();
-    const location = useLocation();
-    const params = useParams();
     const {navigation, notifications, popup} = useContext(Context);
     const queryParams = new URLSearchParams(location.search);
 
-    const name = params.name;
+    const name = match.params.name;
     const [namespace, setNamespace] = useState<string>();
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel') === 'true');
     const [tab, setTab] = useState<string>(queryParams.get('tab'));
@@ -42,13 +40,23 @@ export function ClusterWorkflowTemplateDetails() {
     const [error, setError] = useState<Error>();
     const {object: template, setObject: setTemplate, resetObject: resetTemplate, serialization, edited, lang, setLang} = useEditableObject<ClusterWorkflowTemplate>();
 
-    useQueryParams(p => {
-        setSidePanel(p.get('sidePanel') === 'true');
-        setTab(p.get('tab'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setSidePanel(p.get('sidePanel') === 'true');
+            setTab(p.get('tab'));
+        }),
+        [history]
+    );
 
     useEffect(() => {
-        navigate(historyUrl('cluster-workflow-templates/{name}', {name, sidePanel, tab}));
+        history.push(
+            historyUrl('cluster-workflow-templates/{name}', {
+                name,
+                sidePanel,
+                tab,
+                extraSearchParams: getSubmitPrefillSearchParams(location.search)
+            })
+        );
     }, [name, sidePanel, tab]);
 
     useEffect(() => {
@@ -160,6 +168,7 @@ export function ClusterWorkflowTemplateDetails() {
                         entrypoint={template.spec.entrypoint}
                         templates={template.spec.templates || []}
                         workflowParameters={template.spec.arguments.parameters || []}
+                        history={history}
                     />
                 </SlidingPanel>
             )}

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import {useEffect, useRef, useState} from 'react';
-import {useLocation, useNavigate, useParams} from 'react-router-dom';
+import {RouteComponentProps} from 'react-router';
 
 import {uiUrl} from '../shared/base';
 import {ErrorNotice} from '../shared/components/error-notice';
@@ -10,13 +10,10 @@ import {RetryWatch} from '../shared/retry-watch';
 import {services} from '../shared/services';
 import {WorkflowDag} from '../workflows/components/workflow-dag/workflow-dag';
 
-export function WorkflowGraph() {
-    const navigate = useNavigate();
-    const location = useLocation();
-    const params = useParams();
+export function WorkflowGraph({history, match}: RouteComponentProps<any>) {
     const isFirstRender = useRef(true);
     const queryParams = new URLSearchParams(location.search);
-    const namespace = params.namespace;
+    const namespace = match.params.namespace;
     const name = queryParams.get('name');
     const label = queryParams.get('label');
     const showOptions = queryParams.get('showOptions') === 'true';
@@ -28,7 +25,7 @@ export function WorkflowGraph() {
             isFirstRender.current = false;
             return;
         }
-        navigate(
+        history.push(
             historyUrl('widgets/workflow-graphs/{namespace}', {
                 namespace,
                 name,

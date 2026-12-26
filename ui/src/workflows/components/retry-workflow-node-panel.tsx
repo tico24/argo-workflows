@@ -1,9 +1,9 @@
 import {Checkbox} from 'argo-ui/src/components/checkbox';
-import {Tooltip} from 'argo-ui/src/components/tooltip/tooltip';
 import React, {useState} from 'react';
 
 import {ErrorNotice} from '../../shared/components/error-notice';
 import {getValueFromParameter, ParametersInput} from '../../shared/components/parameters-input';
+import {Tooltip} from '../../shared/components/tooltip';
 import {Parameter, RetryOpts, Workflow} from '../../shared/models';
 import {services} from '../../shared/services';
 
@@ -32,11 +32,9 @@ export function RetryWorkflowNode(props: Props) {
         };
 
         try {
-            if (props.isArchived && !props.isWorkflowInCluster) {
-                await services.workflows.retryArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts);
-            } else {
-                await services.workflows.retry(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
-            }
+            props.isArchived && !props.isWorkflowInCluster
+                ? await services.workflows.retryArchived(props.workflow.metadata.uid, props.workflow.metadata.namespace, opts)
+                : await services.workflows.retry(props.workflow.metadata.name, props.workflow.metadata.namespace, opts);
             props.onRetrySuccess();
         } catch (err) {
             setError(err);

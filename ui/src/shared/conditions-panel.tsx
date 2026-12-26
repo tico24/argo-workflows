@@ -10,6 +10,10 @@ interface Props {
 const WarningConditions: ConditionType[] = ['SpecWarning'];
 const ErrorConditions: ConditionType[] = ['MetricsError', 'SubmissionError', 'SpecError', 'ArtifactGCError'];
 
+export function getErrorCondition(conditions: Condition[]): Condition | undefined {
+    return conditions.find(condition => ErrorConditions.includes(condition.type));
+}
+
 export function hasWarningConditionBadge(conditions: Condition[]): boolean {
     for (const condition of conditions) {
         if (WarningConditions.includes(condition.type)) {
@@ -34,7 +38,7 @@ export function hasArtifactGCError(conditions: Condition[]): boolean {
     return false;
 }
 
-function getConditionIcon(condition: ConditionType): React.JSX.Element {
+function getConditionIcon(condition: ConditionType): JSX.Element {
     let icon;
     if (WarningConditions.includes(condition as ConditionType)) {
         icon = <WarningIcon />;

@@ -4,7 +4,7 @@ import {Tabs} from 'argo-ui/src/components/tabs/tabs';
 import classNames from 'classnames';
 import * as React from 'react';
 import {useContext, useEffect, useRef, useState} from 'react';
-import {Link, useLocation, useNavigate, useParams} from 'react-router-dom';
+import {Link, RouteComponentProps} from 'react-router-dom';
 
 import {ID} from '../event-flow/id';
 import {statusIconClasses} from '../sensors/utils';
@@ -34,33 +34,33 @@ const learnMore = (
     </a>
 );
 
-export function EventSourceList() {
+export function EventSourceList({match, location, history}: RouteComponentProps<any>) {
     // boiler-plate
-    const navigate = useNavigate();
-    const location = useLocation();
-    const routeParams = useParams();
     const queryParams = new URLSearchParams(location.search);
     const {navigation} = useContext(Context);
 
     // state for URL and query parameters
     const isFirstRender = useRef(true);
-    const [namespace, setNamespace] = useState(nsUtils.getNamespace(routeParams.namespace) || '');
+    const [namespace, setNamespace] = useState(nsUtils.getNamespace(match.params.namespace) || '');
     const [sidePanel, setSidePanel] = useState(queryParams.get('sidePanel') === 'true');
     const [selectedNode, setSelectedNode] = useState<Node>(queryParams.get('selectedNode'));
     const [tab, setTab] = useState<Node>(queryParams.get('tab'));
 
-    useQueryParams(p => {
-        setSidePanel(p.get('sidePanel') === 'true');
-        setSelectedNode(p.get('selectedNode'));
-        setTab(p.get('tab'));
-    });
+    useEffect(
+        useQueryParams(history, p => {
+            setSidePanel(p.get('sidePanel') === 'true');
+            setSelectedNode(p.get('selectedNode'));
+            setTab(p.get('tab'));
+        }),
+        [history]
+    );
 
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
             return;
         }
-        navigate(
+        history.push(
             historyUrl('event-sources' + (nsUtils.getManagedNamespace() ? '' : '/{namespace}'), {
                 namespace,
                 sidePanel,
@@ -100,7 +100,7 @@ export function EventSourceList() {
 
     return (
         <Page
-            title='EventSources'
+            title='Event Sources'
             toolbar={{
                 breadcrumbs: [
                     {title: 'Event Sources', path: uiUrl('event-sources')},
@@ -122,7 +122,7 @@ export function EventSourceList() {
             {zeroState && (
                 <ZeroState title='No event sources'>
                     <p>
-                        An event source defines what events can be used to trigger actions. Typical event sources are calender (to create events on schedule) GitHub or GitLab (to
+                        An event source defines what events can be used to trigger actions. Typical event sources are calendar (to create events on schedule) GitHub or GitLab (to
                         create events for Git pushes), or MinIO (to create events for file drops). Each event source publishes messages to the event bus so that sensors can listen
                         for them.
                     </p>

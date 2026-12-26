@@ -5,11 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
 	apiv1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
@@ -18,6 +22,7 @@ import (
 	wfv1 "github.com/argoproj/argo-workflows/v4/pkg/apis/workflow/v1alpha1"
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/template"
+	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 )
 
 // FindOverlappingVolume looks an artifact path, checks if it overlaps with any
@@ -29,16 +34,76 @@ func FindOverlappingVolume(tmpl *wfv1.Template, path string) *apiv1.VolumeMount 
 		return len(volumeMounts[i].MountPath) > len(volumeMounts[j].MountPath)
 	})
 	for _, mnt := range volumeMounts {
-		normalizedMountPath := strings.TrimRight(mnt.MountPath, "/")
-		if path == normalizedMountPath || isSubPath(path, normalizedMountPath) {
+		// path is the mount itself or a descendant of it.
+		if _, ok := RelWithin(mnt.MountPath, path); ok {
 			return &mnt
 		}
 	}
 	return nil
 }
 
-func isSubPath(path string, normalizedMountPath string) bool {
-	return strings.HasPrefix(path, normalizedMountPath+"/")
+// DeadlineExceededMessage is the message of a node whose task ran past its
+// deadline, as its executor stops it, or the workflow's, as the controller
+// stops it. The executor and the controller share it.
+const DeadlineExceededMessage = "Step exceeded its deadline"
+
+// WorkerRestartedMessage is the message of a pooled node whose claimant pod
+// podName's worker container restarted while it held the task, as the
+// controller or the restarted worker reports it, whichever sees it first.
+func WorkerRestartedMessage(podName string) string {
+	return fmt.Sprintf("worker container of pod %s restarted", podName)
+}
+
+// ContainerFailureMessage is the message of a node whose container name
+// exited non-zero, as the controller words it from the container's
+// terminated state: its reason and exit code, then its own message, if any.
+func ContainerFailureMessage(name, reason string, exitCode int, message string) string {
+	msg := fmt.Sprintf("%s: %s (exit code %d)", name, reason, exitCode)
+	if message != "" {
+		msg += ": " + message
+	}
+	return msg
+}
+
+// RelWithin reports the path of target relative to base, and whether target is
+// base itself (rel == ".") or a descendant of it. It uses filepath.Rel rather
+// than hand-rolled string prefixing so path separators, trailing slashes and
+// "." segments are handled per the host OS — notably so the comparison holds on
+// Windows (where the supervisor also runs), where filesystem-resolved paths use
+// backslashes. ok is false when target escapes base via ".." or the two cannot
+// be related (e.g. different Windows volumes).
+func RelWithin(base, target string) (rel string, ok bool) {
+	rel, err := filepath.Rel(base, target)
+	if err != nil {
+		return "", false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return rel, false
+	}
+	return rel, true
+}
+
+// FindVolumeMountNestedUnderPath returns the first volume mount whose mount path
+// is strictly nested beneath path (i.e. path is a proper ancestor directory of
+// the mount). This is the opposite direction to FindOverlappingVolume, which
+// finds a mount that *contains* path.
+//
+// It exists to detect a dangerous input-artifact configuration: an artifact path
+// that is an ancestor of a mounted volume (e.g. artifact path /data with a volume
+// mounted at /data/shared). In init-less mode the emissary clears art.Path before
+// symlinking the artifact into place, and os.RemoveAll on such a path would
+// recurse into and destroy the mounted volume. An exact path==mountPath match is
+// NOT reported here — that is the ordinary overlap case handled by
+// FindOverlappingVolume (the artifact is routed into the volume).
+func FindVolumeMountNestedUnderPath(tmpl *wfv1.Template, path string) *apiv1.VolumeMount {
+	for _, mnt := range tmpl.GetVolumeMounts() {
+		// The mount is strictly beneath path: a descendant (ok), but not path
+		// itself (rel == ".", the ordinary overlap case handled elsewhere).
+		if rel, ok := RelWithin(path, mnt.MountPath); ok && rel != "." {
+			return &mnt
+		}
+	}
+	return nil
 }
 
 // ExecPodContainer runs a command in a container in a pod and returns the remotecommand.Executor
@@ -170,7 +235,18 @@ func ProcessArgs(ctx context.Context, tmpl *wfv1.Template, args wfv1.ArgumentsPr
 
 		// overwrite value from argument (if supplied)
 		argParam := args.GetParameterByName(inParam.Name)
-		overwriteWithArguments(argParam, &inParam)
+		if argParam != nil && argParam.Value != nil && argParam.Value.String() == AbsentOptionalArgumentValue {
+			// The argument was a pure reference to a skipped/omitted node's output with no producer
+			// default (see AbsentOptionalArgumentValue): treat it as unsupplied so the input's own
+			// default (already applied above) or ValueFrom source takes over. With neither, the
+			// absence is unhandled — fail terminally with the real cause; the message must not
+			// match template.IsMissingVariableErr, which would requeue forever.
+			if inParam.Value == nil && inParam.ValueFrom == nil {
+				return nil, errors.Errorf(errors.CodeBadRequest, "inputs.parameters.%s: argument references an absent optional (skipped/omitted node output with no default)", inParam.Name)
+			}
+		} else {
+			overwriteWithArguments(argParam, &inParam)
+		}
 
 		// substitute configmap string and get value from store
 		err := substituteAndGetConfigMapValue(ctx, &inParam, globalParams, namespace, configMapStore)
@@ -226,7 +302,7 @@ func SubstituteParams(ctx context.Context, tmpl *wfv1.Template, globalParams, lo
 		return nil, errors.InternalWrapError(err)
 	}
 	// First replace globals & locals, then replace inputs because globals could be referenced in the inputs
-	replaceMap := globalParams.Merge(localParams)
+	replaceMap := template.ToAnyMap(globalParams.Merge(localParams))
 	globalReplacedTmplStr, err := template.Replace(ctx, string(tmplBytes), replaceMap, true)
 	if err != nil {
 		return nil, err
@@ -241,7 +317,7 @@ func SubstituteParams(ctx context.Context, tmpl *wfv1.Template, globalParams, lo
 		if inParam.Value == nil && inParam.ValueFrom == nil {
 			return nil, errors.InternalErrorf("inputs.parameters.%s had no value", inParam.Name)
 		} else if inParam.Value != nil {
-			replaceMap["inputs.parameters."+inParam.Name] = inParam.Value.String()
+			replaceMap[varkeys.InputsParameterByName.Concretize(inParam.Name)] = inParam.Value.String()
 		}
 	}
 	// allow {{inputs.parameters}} to fetch the entire input parameters list as JSON
@@ -249,20 +325,20 @@ func SubstituteParams(ctx context.Context, tmpl *wfv1.Template, globalParams, lo
 	if err != nil {
 		return nil, errors.InternalWrapError(err)
 	}
-	replaceMap["inputs.parameters"] = string(jsonInputParametersBytes)
+	replaceMap[varkeys.InputsParametersAll.Template()] = string(jsonInputParametersBytes)
 	for _, inArt := range globalReplacedTmpl.Inputs.Artifacts {
 		if inArt.Path != "" {
-			replaceMap["inputs.artifacts."+inArt.Name+".path"] = inArt.Path
+			replaceMap[varkeys.InputsArtifactPathByName.Concretize(inArt.Name)] = inArt.Path
 		}
 	}
 	for _, outArt := range globalReplacedTmpl.Outputs.Artifacts {
 		if outArt.Path != "" {
-			replaceMap["outputs.artifacts."+outArt.Name+".path"] = outArt.Path
+			replaceMap[varkeys.OutputsArtifactPathByName.Concretize(outArt.Name)] = outArt.Path
 		}
 	}
 	for _, param := range globalReplacedTmpl.Outputs.Parameters {
 		if param.ValueFrom != nil && param.ValueFrom.Path != "" {
-			replaceMap["outputs.parameters."+param.Name+".path"] = param.ValueFrom.Path
+			replaceMap[varkeys.OutputsParameterPathByName.Concretize(param.Name)] = param.ValueFrom.Path
 		}
 	}
 
@@ -276,6 +352,54 @@ func SubstituteParams(ctx context.Context, tmpl *wfv1.Template, globalParams, lo
 		return nil, errors.InternalWrapError(err)
 	}
 	return &newTmpl, nil
+}
+
+// MergeTemplateDefaults sets tmpl's unset fields from defaults, a workflow's
+// templateDefaults, by strategic merge, ignoring the defaults of other
+// template types. defaults may be nil.
+func MergeTemplateDefaults(tmpl, defaults *wfv1.Template) error {
+	if defaults == nil {
+		return nil
+	}
+
+	originalTmplType := tmpl.GetType()
+	applicableDefaults := defaults.DeepCopy()
+
+	v := reflect.ValueOf(applicableDefaults).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		field := v.Type().Field(i)
+		// Check if the field is a pointer to a struct.
+		if field.Type.Kind() != reflect.Pointer || field.Type.Elem().Kind() != reflect.Struct {
+			continue
+		}
+
+		// Unset any Template-type defaults not applicable to the target type.
+		if t := wfv1.TemplateType(field.Name); t.IsValid() && t != originalTmplType {
+			v.Field(i).Set(reflect.Zero(v.Field(i).Type()))
+		}
+	}
+
+	tmplDefaultsJSON, err := json.Marshal(applicableDefaults)
+	if err != nil {
+		return err
+	}
+
+	targetTmplJSON, err := json.Marshal(tmpl)
+	if err != nil {
+		return err
+	}
+
+	resultTmpl, err := strategicpatch.StrategicMergePatch(tmplDefaultsJSON, targetTmplJSON, wfv1.Template{})
+	if err != nil {
+		return err
+	}
+
+	if err := json.Unmarshal(resultTmpl, tmpl); err != nil {
+		return err
+	}
+
+	tmpl.SetType(originalTmplType)
+	return nil
 }
 
 // GetTemplateGetterString returns string of TemplateHolder.
@@ -305,17 +429,54 @@ func IsDone(un *unstructured.Unstructured) bool {
 		un.GetLabels()[LabelKeyWorkflowArchivingStatus] != "Pending"
 }
 
-// CheckAllHooksFullfilled checks whether child hooked nodes are fulfilled.
-func CheckAllHooksFullfilled(node *wfv1.NodeStatus, nodes wfv1.Nodes) bool {
-	childs := node.Children
-	for _, id := range childs {
-		n, ok := nodes[id]
-		if !ok {
-			continue
+// HookNodes returns node's hook nodes: its children flagged Hooked, the
+// lifecycle and exit hooks run for it. A child missing from nodes is left out.
+func HookNodes(node *wfv1.NodeStatus, nodes wfv1.Nodes) []*wfv1.NodeStatus {
+	var hooks []*wfv1.NodeStatus
+	for _, id := range node.Children {
+		if n, err := nodes.Get(id); err == nil && n.NodeFlag != nil && n.NodeFlag.Hooked {
+			hooks = append(hooks, n)
 		}
-		if n.NodeFlag != nil && n.NodeFlag.Hooked && !n.Fulfilled() {
+	}
+	return hooks
+}
+
+// CheckAllHooksFullfilled checks whether node's hook nodes (HookNodes) are all
+// fulfilled.
+func CheckAllHooksFullfilled(node *wfv1.NodeStatus, nodes wfv1.Nodes) bool {
+	for _, hook := range HookNodes(node, nodes) {
+		if !hook.Fulfilled() {
 			return false
 		}
 	}
 	return true
+}
+
+// ExecutorTemplate is a task's template as its executor gets it, simplified
+// by clearing the already-substituted `inputs.parameters` and preserving
+// `inputs.artifacts`. A pod gets it as ARGO_TEMPLATE; a pool's worker
+// derives it from the TaskSet's template, so both run the same template.
+func ExecutorTemplate(tmpl *wfv1.Template) *wfv1.Template {
+	simplified := tmpl.DeepCopy()
+	simplified.Inputs = wfv1.Inputs{
+		Artifacts: simplified.Inputs.Artifacts,
+	}
+	return simplified
+}
+
+// MainArgs is the args main runs a container or script template with: its
+// container's, then, for a script with source, sourcePath, where the
+// source is staged.
+func MainArgs(tmpl *wfv1.Template, sourcePath string) []string {
+	switch {
+	case tmpl.Script != nil:
+		args := slices.Clone(tmpl.Script.Args)
+		if tmpl.Script.Source != "" {
+			args = append(args, sourcePath)
+		}
+		return args
+	case tmpl.Container != nil:
+		return slices.Clone(tmpl.Container.Args)
+	}
+	return nil
 }

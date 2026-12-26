@@ -8,17 +8,17 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
-	"github.com/expr-lang/expr/file"
 	"github.com/expr-lang/expr/parser"
-	"github.com/expr-lang/expr/parser/lexer"
 
 	"github.com/argoproj/argo-workflows/v4/util/logging"
 	"github.com/argoproj/argo-workflows/v4/util/maps"
+	varkeys "github.com/argoproj/argo-workflows/v4/util/variables/keys"
 )
 
 func init() {
@@ -29,21 +29,45 @@ func init() {
 
 var (
 	variablesToCheck = []string{
-		"item",
-		"retries",
-		"lastRetry.exitCode",
-		"lastRetry.status",
-		"lastRetry.duration",
-		"lastRetry.message",
-		"workflow.status",
-		"workflow.failures",
+		varkeys.Item.Template(),
+		varkeys.Retries.Template(),
+		varkeys.RetriesLastExitCode.Template(),
+		varkeys.RetriesLastStatus.Template(),
+		varkeys.RetriesLastDuration.Template(),
+		varkeys.RetriesLastMessage.Template(),
+		varkeys.WorkflowStatus.Template(),
+		varkeys.WorkflowFailures.Template(),
 	}
 )
 
+// missingVarsInEnv returns the identifiers referenced by the expression that are absent from env
+// (a present-but-nil leaf counts as present). Errors if the expression cannot be parsed.
+func missingVarsInEnv(expression string, env map[string]any) ([]string, error) {
+	identifiers, err := getIdentifiers(expression)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	maxParts := maxKeyParts(env)
+	for _, id := range identifiers {
+		if !hasVarInEnv(env, id, maxParts) {
+			missing = append(missing, id)
+		}
+	}
+	return missing, nil
+}
+
+// anyVarNotInEnv returns the first late-binding variable (variablesToCheck) that the expression
+// references but env lacks, or nil if there is none.
 func anyVarNotInEnv(expression string, env map[string]any) *string {
-	for _, variable := range variablesToCheck {
-		if hasVariableInExpression(expression, variable) && !hasVarInEnv(env, variable) {
-			return &variable
+	missing, err := missingVarsInEnv(expression, env)
+	if err != nil {
+		// Unparseable expressions can't be checked; compile/run will surface the error.
+		return nil
+	}
+	for _, id := range missing {
+		if slices.Contains(variablesToCheck, id) {
+			return &id
 		}
 	}
 	return nil
@@ -58,21 +82,20 @@ func expressionReplaceStrict(ctx context.Context, w io.Writer, expression string
 		return expressionReplaceCore(ctx, w, expression, env, false)
 	}
 
-	identifiers, err := getIdentifiers(unmarshalledExpression)
+	missingIdentifiers, err := missingVarsInEnv(unmarshalledExpression, env)
 	if err != nil {
 		// If we can't parse, we can't check variables. Fallback to expressionReplaceCore(false) to report syntax error.
 		return expressionReplaceCore(ctx, w, expression, env, false)
 	}
 
-	missingIdentifiers := []string{}
-	for _, id := range identifiers {
-		if !hasVarInEnv(env, id) {
-			missingIdentifiers = append(missingIdentifiers, id)
-		}
+	// An expression naming the current task or step, guarded or not, waits for
+	// the pass at execution, where that name is set (#17415).
+	if strictRegex != nil && strictRegex != matchAllRegex && referencesCurrentNodeName(unmarshalledExpression) {
+		return fmt.Fprintf(w, "{{%s%s}}", kindExpression, expression)
 	}
 
 	for _, id := range missingIdentifiers {
-		if strictRegex != nil && strictRegex.MatchString(id) {
+		if isStrictTag(strictRegex, id) {
 			return 0, fmt.Errorf("failed to evaluate expression: %s is missing", id)
 		}
 	}
@@ -85,12 +108,49 @@ func expressionReplaceStrict(ctx context.Context, w io.Writer, expression string
 	return expressionReplaceCore(ctx, w, expression, env, allowUnresolved)
 }
 
+// referencesCurrentNodeName reports whether expression accesses tasks.name or
+// steps.name, including under ?? where getIdentifiers does not report it.
+func referencesCurrentNodeName(expression string) bool {
+	tree, err := parser.Parse(expression)
+	if err != nil {
+		return false
+	}
+	v := &memberPathVisitor{}
+	ast.Walk(&tree.Node, v)
+	// tasks.name.outputs.result also visits its inner tasks.name: that is a
+	// task called name, not the current one.
+	for _, path := range v.paths {
+		if isCurrentNodeName(path) && !slices.ContainsFunc(v.paths, func(other string) bool {
+			return strings.HasPrefix(other, path+".")
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+type memberPathVisitor struct {
+	paths []string
+}
+
+func (v *memberPathVisitor) Visit(node *ast.Node) {
+	if n, ok := (*node).(*ast.MemberNode); ok {
+		if path, ok := getMemberPath(n); ok {
+			v.paths = append(v.paths, path)
+		}
+	}
+}
+
 type identifierVisitor struct {
 	identifiers []string
 	seen        map[string]bool
+	guarded     map[ast.Node]bool
 }
 
 func (v *identifierVisitor) Visit(node *ast.Node) {
+	if v.guarded[*node] {
+		return
+	}
 	if n, ok := (*node).(*ast.IdentifierNode); ok {
 		if !v.seen[n.Value] {
 			v.identifiers = append(v.identifiers, n.Value)
@@ -112,14 +172,18 @@ func getMemberPath(node *ast.MemberNode) (string, bool) {
 	var parts []string
 	curr := node
 	for {
+		if curr.Optional {
+			return "", false
+		}
 		prop, ok := curr.Property.(*ast.StringNode)
 		if !ok {
 			return "", false
 		}
-		parts = append([]string{prop.Value}, parts...)
+		parts = append(parts, prop.Value)
 
 		if id, isIdent := curr.Node.(*ast.IdentifierNode); isIdent {
-			parts = append([]string{id.Value}, parts...)
+			parts = append(parts, id.Value)
+			slices.Reverse(parts)
 			return strings.Join(parts, "."), true
 		}
 
@@ -131,13 +195,49 @@ func getMemberPath(node *ast.MemberNode) (string, bool) {
 	}
 }
 
+// guardVisitor collects the member nodes whose access is guarded by the
+// nil-coalescing (??) or optional-chaining (?.) operators, so they are not
+// reported as strictly-required identifiers. Base identifiers are left
+// untouched so a genuinely-unavailable variable still triggers a requeue.
+type guardVisitor struct {
+	guarded map[ast.Node]bool
+}
+
+func (v *guardVisitor) Visit(node *ast.Node) {
+	switch n := (*node).(type) {
+	case *ast.BinaryNode:
+		if n.Operator == "??" {
+			ast.Walk(&n.Left, &memberMarker{guarded: v.guarded})
+		}
+	case *ast.MemberNode:
+		if n.Optional {
+			if _, ok := n.Node.(*ast.MemberNode); ok {
+				v.guarded[n.Node] = true
+			}
+		}
+	}
+}
+
+type memberMarker struct {
+	guarded map[ast.Node]bool
+}
+
+func (m *memberMarker) Visit(node *ast.Node) {
+	if _, ok := (*node).(*ast.MemberNode); ok {
+		m.guarded[*node] = true
+	}
+}
+
 func getIdentifiers(expression string) ([]string, error) {
 	tree, err := parser.Parse(expression)
 	if err != nil {
 		return nil, err
 	}
+	guarded := make(map[ast.Node]bool)
+	ast.Walk(&tree.Node, &guardVisitor{guarded: guarded})
 	visitor := &identifierVisitor{
-		seen: make(map[string]bool),
+		seen:    make(map[string]bool),
+		guarded: guarded,
 	}
 	ast.Walk(&tree.Node, visitor)
 	return visitor.identifiers, nil
@@ -228,59 +328,18 @@ func EnvMap(replaceMap map[string]string) map[string]any {
 	return envMap
 }
 
-func searchTokens(haystack []lexer.Token, needle []lexer.Token) bool {
-	if len(needle) > len(haystack) {
-		return false
+// maxKeyParts returns the largest number of dot-separated parts in a key of env.
+func maxKeyParts(env map[string]any) int {
+	maxParts := 0
+	for key := range env {
+		maxParts = max(maxParts, strings.Count(key, ".")+1)
 	}
-	if len(needle) == 0 {
-		return true
-	}
-outer:
-	for i := 0; i <= len(haystack)-len(needle); i++ {
-		for j := range needle {
-			if haystack[i+j].String() != needle[j].String() {
-				continue outer
-			}
-		}
-		return true
-	}
-	return false
+	return maxParts
 }
 
-func filterEOF(toks []lexer.Token) []lexer.Token {
-	newToks := []lexer.Token{}
-	for _, tok := range toks {
-		if tok.Kind != lexer.EOF {
-			newToks = append(newToks, tok)
-		}
-	}
-	return newToks
-}
-
-// hasVariableInExpression checks if an expression contains a variable.
-// This function is somewhat cursed and I have attempted my best to
-// remove this curse, but it still exists.
-// The strings.Contains is needed because the lexer doesn't do
-// any whitespace processing (workflow .status will be seen as workflow.status)
-func hasVariableInExpression(expression, variable string) bool {
-	if !strings.Contains(expression, variable) {
-		return false
-	}
-	tokens, err := lexer.Lex(file.NewSource(expression))
-	if err != nil {
-		return false
-	}
-	variableTokens, err := lexer.Lex(file.NewSource(variable))
-	if err != nil {
-		return false
-	}
-	variableTokens = filterEOF(variableTokens)
-
-	return searchTokens(tokens, variableTokens)
-}
-
-// hasVarInEnv checks if a parameter is in env or not
-func hasVarInEnv(env map[string]any, parameter string) bool {
+// hasVarInEnv checks if a parameter is in env or not. maxParts is
+// maxKeyParts(env): no longer prefix of parameter can be a key of env.
+func hasVarInEnv(env map[string]any, parameter string, maxParts int) bool {
 	if _, ok := env[parameter]; ok {
 		return true
 	}
@@ -291,7 +350,7 @@ func hasVarInEnv(env map[string]any, parameter string) bool {
 	remainingParts := parts
 
 	// Try to find the longest matching prefix in env
-	for i := len(parts); i > 0; i-- {
+	for i := min(len(parts), maxParts); i > 0; i-- {
 		prefix := strings.Join(parts[:i], ".")
 		if val, ok := env[prefix]; ok {
 			current = val
@@ -316,7 +375,7 @@ func hasVarInEnv(env map[string]any, parameter string) bool {
 		}
 
 		rVal := reflect.ValueOf(current)
-		for rVal.Kind() == reflect.Ptr {
+		for rVal.Kind() == reflect.Pointer {
 			if rVal.IsNil() {
 				return false
 			}
@@ -339,7 +398,7 @@ func hasVarInEnv(env map[string]any, parameter string) bool {
 					if fType.Anonymous {
 						embeddedValue := rVal.Field(j)
 						// Handle pointer to embedded struct
-						for embeddedValue.Kind() == reflect.Ptr {
+						for embeddedValue.Kind() == reflect.Pointer {
 							if embeddedValue.IsNil() {
 								break
 							}

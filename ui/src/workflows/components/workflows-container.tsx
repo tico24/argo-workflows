@@ -1,14 +1,12 @@
 import * as React from 'react';
-import {Route, Routes} from 'react-router-dom';
+import {Route, RouteComponentProps, Switch} from 'react-router';
 
 import {WorkflowDetails} from './workflow-details/workflow-details';
 import {WorkflowsList} from './workflows-list/workflows-list';
 
-export function WorkflowsContainer() {
-    return (
-        <Routes>
-            <Route path=':namespace?' element={<WorkflowsList />} />
-            <Route path=':namespace/:name' element={<WorkflowDetails />} />
-        </Routes>
-    );
-}
+export const WorkflowsContainer = (props: RouteComponentProps<any>) => (
+    <Switch>
+        <Route exact={true} path={`${props.match.path}/:namespace?`} component={WorkflowsList} />
+        <Route exact={true} path={`${props.match.path}/:namespace/:name`} component={WorkflowDetails} />
+    </Switch>
+);

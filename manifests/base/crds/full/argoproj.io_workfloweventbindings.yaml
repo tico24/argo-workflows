@@ -407,7 +407,7 @@ spec:
                             globalName:
                               description: |-
                                 GlobalName exports an output artifact to the global scope, making it available as
-                                '{{workflow.outputs.artifacts.XXXX}} and in workflow.status.outputs.artifacts
+                                workflow.outputs.artifacts.XXXX and in workflow.status.outputs.artifacts
                               type: string
                             hdfs:
                               description: HDFS contains HDFS artifact location details
@@ -464,7 +464,9 @@ spec:
                                     It must be set if either ccache or keytab is used.
                                   properties:
                                     key:
-                                      description: The key to select.
+                                      description: |-
+                                        The key to select from the ConfigMap's Data field.
+                                        Keys in the BinaryData field are not currently propagated to container env vars.
                                       type: string
                                     name:
                                       default: ""
@@ -777,6 +779,13 @@ spec:
                                     - value
                                     type: object
                                   type: array
+                                saveStreamViaFile:
+                                  description: |-
+                                    SaveStreamViaFile buffers a streamed upload to a temporary file before sending it,
+                                    so a 307/308 redirect (e.g. webHDFS) can be followed by re-sending the body. When
+                                    false (the default) SaveStream sends the reader directly and cannot follow such a
+                                    redirect, since a one-shot reader cannot be replayed.
+                                  type: boolean
                                 url:
                                   description: URL of the artifact
                                   type: string
@@ -968,6 +977,21 @@ spec:
                                   - key
                                   type: object
                                   x-kubernetes-map-type: atomic
+                                addressingStyle:
+                                  description: |-
+                                    AddressingStyle defines how buckets are addressed by the S3 client.
+                                    This is required for some S3-compatible providers that only support
+                                    virtual-hosted-style bucket addressing.
+
+                                    Valid values are:
+                                    - "" (default, auto-detect)
+                                    - "path"
+                                    - "virtual-hosted"
+                                  enum:
+                                  - ""
+                                  - path
+                                  - virtual-hosted
+                                  type: string
                                 bucket:
                                   description: Bucket is the name of the bucket
                                   type: string
@@ -1175,7 +1199,7 @@ spec:
                             globalName:
                               description: |-
                                 GlobalName exports an output parameter to the global scope, making it available as
-                                '{{workflow.outputs.parameters.XXXX}} and in workflow.status.outputs.parameters
+                                workflow.outputs.parameters.XXXX and in workflow.status.outputs.parameters
                               type: string
                             name:
                               description: Name is the parameter name
@@ -1195,7 +1219,9 @@ spec:
                                     for input parameter configuration
                                   properties:
                                     key:
-                                      description: The key to select.
+                                      description: |-
+                                        The key to select from the ConfigMap's Data field.
+                                        Keys in the BinaryData field are not currently propagated to container env vars.
                                       type: string
                                     name:
                                       default: ""
@@ -1239,7 +1265,7 @@ spec:
                                 parameter:
                                   description: |-
                                     Parameter reference to a step or dag task in which to retrieve an output parameter value from
-                                    (e.g. '{{steps.mystep.outputs.myparam}}')
+                                    (e.g. steps.mystep.outputs.myparam)
                                   type: string
                                 path:
                                   description: Path in the container to retrieve an

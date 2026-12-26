@@ -1,12 +1,10 @@
 import * as React from 'react';
-import {Route, Routes} from 'react-router-dom';
+import {Route, RouteComponentProps, Switch} from 'react-router';
 
 import {PluginList} from './plugin-list';
 
-export function PluginsContainer() {
-    return (
-        <Routes>
-            <Route path=':namespace?' element={<PluginList />} />
-        </Routes>
-    );
-}
+export const PluginsContainer = (props: RouteComponentProps<any>) => (
+    <Switch>
+        <Route exact={true} path={`${props.match.path}/:namespace?`} component={PluginList} />
+    </Switch>
+);
