@@ -326,8 +326,8 @@ Setting `spec.shutdown` or `spec.suspend` on a running Workflow directly is depr
 ### Artifact repositories are configured with WorkflowArtifactRepository resources
 
 Artifact repositories are now configured with a new namespaced WorkflowArtifactRepository custom resource, and workflows choose one with `artifactRepositoryRef.name`.
-A workflow without `artifactRepositoryRef` uses the WorkflowArtifactRepository named `default` in its own namespace, then the deprecated `artifact-repositories` config map in its namespace, then a WorkflowArtifactRepository named `default` in the controller's namespace, then `artifactRepository` in the `workflow-controller-configmap`.
-A WorkflowArtifactRepository named `default` in the controller's namespace therefore takes precedence over `artifactRepository` in the `workflow-controller-configmap`.
+A workflow without `artifactRepositoryRef` uses the WorkflowArtifactRepository named `default` in its own namespace, then the default key of the deprecated `artifact-repositories` config map in its namespace, then the WorkflowArtifactRepository in the controller's namespace that `artifactRepositoryRef.name` in the `workflow-controller-configmap` names, if you set one, then the deprecated `artifactRepository` in the same config map.
+`artifactRepositoryRef.name` in the `workflow-controller-configmap` therefore takes precedence over `artifactRepository`, and a WorkflowArtifactRepository named `default` only applies to the namespace it is in, including the controller's namespace.
 Artifact repository config maps, `artifactRepositoryRef.configMap`, `artifactRepositoryRef.key` and `artifactRepository` in the `workflow-controller-configmap` are deprecated and still work.
 Install the updated CRDs (they include `workflowartifactrepositories.argoproj.io`) before upgrading the workflow controller.
 

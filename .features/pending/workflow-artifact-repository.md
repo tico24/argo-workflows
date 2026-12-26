@@ -8,7 +8,7 @@ Refer to one from a workflow with `artifactRepositoryRef.name`, which looks in t
 A workflow without `artifactRepositoryRef` uses the first of these that exists.
 A WorkflowArtifactRepository named `default` in the workflow's namespace.
 The `artifact-repositories` config map in the workflow's namespace, using the key in its `workflows.argoproj.io/default-artifact-repository` annotation.
-A WorkflowArtifactRepository named `default` in the controller's namespace.
+The WorkflowArtifactRepository in the controller's namespace that `artifactRepositoryRef.name` in the `workflow-controller-configmap` names, if you set one.
 `artifactRepository` in the `workflow-controller-configmap`.
 Artifact repository config maps, `artifactRepositoryRef.configMap`, `artifactRepositoryRef.key` and `artifactRepository` in the `workflow-controller-configmap` are deprecated and still work.
 `argo convert` converts artifact repository config maps and `artifactRepositoryRef` keys to WorkflowArtifactRepositories.
