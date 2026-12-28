@@ -28,6 +28,7 @@ The actual repository used by a workflow is chosen by the following rules:
 
 The credentials for an artifact repository are its access boundary.
 The artifact key, including any prefix from `keyFormat`, is not.
+The security model explains why [an artifact key can reach other objects](security-model.md#an-artifact-key-can-reach-other-objects).
 Argo Workflows explicitly allows path traversal, where a key containing "../" may allow users to traverse up the "directory structure".
 This applies to every way an artifact is read or written, including downloads through the Argo Server UI and API.
 Anyone who can use those credentials can reach anything the credentials allow.
