@@ -6,6 +6,8 @@ If you find a security related bug in Argo Workflows, we kindly ask you for resp
 disclosure and for giving us appropriate time to react, analyze and develop a
 fix to mitigate the found security vulnerability.
 
+Before you report, read the [security model](docs/security-model.md).
+
 Please report vulnerabilities by opening a draft GitHub Security Advisory: https://github.com/argoproj/argo-workflows/security/advisories/new
 
 All vulnerabilities and associated information will be treated with full confidentiality.

@@ -4,6 +4,7 @@ All pods in a workflow run with the service account specified in `workflow.spec.
 the `default` service account of the workflow's namespace. The amount of access which a workflow needs is dependent on
 what the workflow needs to do. For example, if your workflow needs to deploy a resource, then the workflow's service
 account will require 'create' privileges on that resource.
+Code in the workflow [can read this account's token](security-model.md#a-workflow-pod-can-read-its-token-and-credentials).
 
 **Warning**: We do not recommend using the `default` service account in production. It is a shared account so may have
 permissions added to it you do not want. Instead, create a service account only for your workflow.

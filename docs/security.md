@@ -2,6 +2,8 @@
 
 [To report security issues](https://github.com/argoproj/argo-workflows/blob/main/SECURITY.md).
 
+Read the [security model](security-model.md) to see what you must do as the operator.
+
 💡 Read [Practical Argo Workflows Hardening](https://blog.argoproj.io/practical-argo-workflows-hardening-dd8429acc1ce).
 
 ## Workflow Controller Security
@@ -25,6 +27,7 @@ The controller will then create workflow pods (config maps etc) on behalf of the
 The controller will only create workflow pods in the workflow's namespace.
 
 A way to think of this is that, if the user has permission to create a workflow in a namespace, then it is OK to create pods or anything else for them in that namespace.
+The security model explains what this means for [the Pods a Workflow can run](security-model.md#a-workflow-can-run-a-privileged-or-arbitrary-pod) and [the load it can put on the controller](security-model.md#a-workflow-can-load-the-controller).
 
 If the user only has permission to create workflows, then they will be typically unable to configure other necessary resources such as config maps, or view the outcome of their workflow.
 This is useful when the user is a service.
@@ -122,6 +125,7 @@ You can achieve this by configuring the `argo-server` role ([example](https://gi
 
 Argo Workflows requires various levels of network access depending on configuration and the features enabled.
 The following describes the different workflow components and their network access needs, to help provide guidance on how to configure the argo namespace in a secure manner (e.g. `NetworkPolicy`).
+Also limit [what Workflow Pods can reach](security-model.md#a-workflow-pod-can-send-requests-to-internal-addresses).
 
 ### Argo Server
 

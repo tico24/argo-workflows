@@ -264,6 +264,7 @@ nav:
       - upgrading.md
       - new-features.md
       - security.md
+      - security-model.md
       - Configuration:
           - managed-namespace.md
           - workflow-controller-configmap.md

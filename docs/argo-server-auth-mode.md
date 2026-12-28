@@ -8,6 +8,10 @@ You can configure how the Argo Server authenticates to Kubernetes:
 * `header`: Use [trusted HTTP headers](argo-server-header-auth.md) from a reverse proxy for authentication.
 
 !!! Warning
+    [`server` auth mode is insecure](security-model.md#server-auth-mode-is-insecure).
+    If you use it, you must put an access control gateway, which authenticates and authorizes every request, in front of the Argo Server.
+
+!!! Warning
     Header authentication trusts the configured HTTP headers to identify the user.
     You must deploy Argo Server behind a trusted reverse proxy that authenticates the user.
     The proxy must remove or overwrite any client-supplied identity headers before forwarding requests.

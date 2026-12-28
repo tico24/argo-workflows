@@ -11,7 +11,7 @@ You may need to do this if:
 
 ## Basic Configuration
 
-By default, all Workflow Pods run as root.
+By default, all [Workflow Pods run as root](security-model.md#workflow-pods-run-as-root-by-default).
 
 You can configure the [security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/) for your Workflow Pod.
 

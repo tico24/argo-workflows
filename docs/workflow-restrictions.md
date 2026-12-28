@@ -4,6 +4,7 @@
 
 As the administrator of the controller, you may want to limit which types of Workflows your users can run.
 Workflow Restrictions allow you to set requirements for all Workflows.
+Without them, [a Workflow can run any Pod](security-model.md#a-workflow-can-run-a-privileged-or-arbitrary-pod).
 
 ## Available Restrictions
 
